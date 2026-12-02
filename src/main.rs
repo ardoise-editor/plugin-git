@@ -80,7 +80,22 @@ impl Ctx {
 
     pub fn render_settings(&self) {
         let g = lock(&self.shared);
-        self.host.render(SETTINGS, ui::settings(&g.settings));
+        self.host.render(SETTINGS, ui::settings(&g.draft_settings));
+    }
+
+    /// How many settings are changed and not kept yet.
+    pub fn pending_settings(&self) -> usize {
+        self.with(|g| {
+            let (kept, draft) = (&g.settings, &g.draft_settings);
+            [
+                kept.pull_mode != draft.pull_mode,
+                kept.merge_mode != draft.merge_mode,
+                kept.auto_fetch_minutes != draft.auto_fetch_minutes,
+            ]
+            .into_iter()
+            .filter(|changed| *changed)
+            .count()
+        })
     }
 
     pub fn save_settings(&self) {
@@ -589,6 +604,7 @@ impl Plugin for GitPlugin {
         if let Ok(text) = std::fs::read_to_string(params.data_dir.join("settings.json")) {
             git.settings = serde_json::from_str::<Settings>(&text).unwrap_or_default();
         }
+        git.draft_settings = git.settings.clone();
         let ctx = Ctx {
             shared: Arc::new(Mutex::new(git)),
             host: host.clone(),
@@ -651,6 +667,44 @@ impl Plugin for GitPlugin {
             SETTINGS => ctx.render_settings(),
             _ => {}
         }
+    }
+
+    fn settings_mode(&mut self, host: &Host, draft: bool) {
+        let ctx = self.ctx();
+        ctx.with(|g| g.settings_waits = draft);
+        if draft {
+            host.settings_pending(SETTINGS, ctx.pending_settings());
+        }
+    }
+
+    fn settings_apply(&mut self, host: &Host, panel: &str) {
+        if panel != SETTINGS {
+            return;
+        }
+        let ctx = self.ctx();
+        ctx.with(|g| g.settings = g.draft_settings.clone());
+        ctx.save_settings();
+        host.settings_pending(SETTINGS, 0);
+    }
+
+    fn settings_cancel(&mut self, host: &Host, panel: &str) {
+        if panel != SETTINGS {
+            return;
+        }
+        let ctx = self.ctx();
+        ctx.with(|g| g.draft_settings = g.settings.clone());
+        host.settings_pending(SETTINGS, 0);
+        ctx.render_settings();
+    }
+
+    fn settings_reset(&mut self, host: &Host, panel: &str) {
+        if panel != SETTINGS {
+            return;
+        }
+        let ctx = self.ctx();
+        ctx.with(|g| g.draft_settings = Settings::default());
+        host.settings_pending(SETTINGS, ctx.pending_settings());
+        ctx.render_settings();
     }
 
     fn panel_closed(&mut self, _: &Host, panel: &str) {

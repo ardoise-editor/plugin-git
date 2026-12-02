@@ -207,6 +207,11 @@ pub struct Git {
     /// A button that asks to be clicked twice, and was clicked once.
     pub armed: Option<String>,
     pub settings: Settings,
+    /// What the settings panel shows and changes: with an editor that keeps
+    /// the changes waiting, it goes to `settings` on Apply only.
+    pub draft_settings: Settings,
+    /// The editor keeps the changes of the settings waiting for Apply.
+    pub settings_waits: bool,
 
     // Commit
     /// The file picked: in the index or not, and its path.
