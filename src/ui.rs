@@ -1,8 +1,8 @@
 //! The Git panel as nodes the editor draws.
 
 use ardoise_plugin::ui::{
-    button, checkbox, column, editor, help, input, item, list, row, scroll, select, separator,
-    space, text, tree, tree_item, ButtonStyle, Item, Node, TextStyle, TreeItem,
+    button, card, checkbox, column, editor, help, input, item, list, row, scroll, select,
+    separator, space, text, tree, tree_item, ButtonStyle, Item, Node, TextStyle, TreeItem,
 };
 
 use crate::git::history::{PlanAction, SearchMode};
@@ -1728,7 +1728,7 @@ pub fn settings(s: &Settings) -> Node {
         ])
         .spacing(8.0)
     };
-    column([
+    card([
         field(
             t!("git.settings_pull").to_string(),
             t!("git.settings_pull_hint").to_string(),
@@ -1745,8 +1745,7 @@ pub fn settings(s: &Settings) -> Node {
         ),
         input("auto_fetch", s.auto_fetch_minutes.to_string(), "0"),
     ])
-    .spacing(8.0)
-    .padding(8.0)
+    .spacing(10.0)
 }
 
 #[cfg(test)]
