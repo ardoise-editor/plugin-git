@@ -1,8 +1,8 @@
 //! The Git panel as nodes the editor draws.
 
 use ardoise_plugin::ui::{
-    button, checkbox, column, editor, input, item, list, row, scroll, select, separator, space,
-    text, tree, tree_item, ButtonStyle, Item, Node, TextStyle, TreeItem,
+    button, card, checkbox, column, editor, help, input, item, list, row, scroll, select,
+    separator, space, text, tree, tree_item, ButtonStyle, Item, Node, TextStyle, TreeItem,
 };
 
 use crate::git::history::{PlanAction, SearchMode};
@@ -1720,22 +1720,72 @@ pub fn settings(s: &Settings) -> Node {
         .iter()
         .find(|(m, _)| *m == s.merge_mode)
         .map(|(_, l)| l());
-    column([
-        text(t!("git.settings_pull").to_string()).style(TextStyle::Bold),
+    // A title with its “?”.
+    let field = |title: String, hint: String| {
+        row([
+            text(title.clone()).style(TextStyle::Bold),
+            help(title, hint),
+        ])
+        .spacing(8.0)
+    };
+    card([
+        field(
+            t!("git.settings_pull").to_string(),
+            t!("git.settings_pull_hint").to_string(),
+        ),
         select("pull_mode", PULL_MODES.iter().map(|(_, l)| l()), pull),
-        text(t!("git.settings_merge").to_string()).style(TextStyle::Bold),
+        field(
+            t!("git.settings_merge").to_string(),
+            t!("git.settings_merge_hint").to_string(),
+        ),
         select("merge_mode", MERGE_MODES.iter().map(|(_, l)| l()), merge),
-        text(t!("git.settings_auto_fetch").to_string()).style(TextStyle::Bold),
+        field(
+            t!("git.settings_auto_fetch").to_string(),
+            t!("git.settings_auto_fetch_hint").to_string(),
+        ),
         input("auto_fetch", s.auto_fetch_minutes.to_string(), "0"),
-        text(t!("git.settings_auto_fetch_hint").to_string()).style(TextStyle::Muted),
+        field(
+            t!("git.settings_prune").to_string(),
+            t!("git.settings_prune_hint").to_string(),
+        ),
+        checkbox(
+            "fetch_prune",
+            t!("git.settings_on").to_string(),
+            s.fetch_prune,
+        ),
+        field(
+            t!("git.settings_autostash").to_string(),
+            t!("git.settings_autostash_hint").to_string(),
+        ),
+        checkbox(
+            "pull_autostash",
+            t!("git.settings_on").to_string(),
+            s.pull_autostash,
+        ),
+        field(
+            t!("git.settings_sign").to_string(),
+            t!("git.settings_sign_hint").to_string(),
+        ),
+        checkbox(
+            "sign_commits",
+            t!("git.settings_on").to_string(),
+            s.sign_commits,
+        ),
     ])
-    .spacing(6.0)
-    .padding(8.0)
+    .spacing(10.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_say_what_they_are_in_a_bubble_not_under_the_field() {
+        let page = serde_json::to_string(&settings(&Settings::default())).unwrap();
+        // Six titles, each with its “?”.
+        assert_eq!(page.matches("\"type\":\"help\"").count(), 6);
+        assert!(page.contains("auto_fetch") && page.contains("pull_mode"));
+    }
 
     #[test]
     fn the_graph_shows_the_commit_on_its_lane_and_the_lanes_going_on() {

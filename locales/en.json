@@ -274,7 +274,7 @@
   "git.search_placeholder": "Search the commits",
   "git.search_since": "Since (date)",
   "git.settings_auto_fetch": "Fetch automatically every (minutes)",
-  "git.settings_auto_fetch_hint": "0: never.",
+  "git.settings_auto_fetch_hint": "How often the editor fetches the remote on its own, so that the branch shows what is new. 0: never.",
   "git.settings_merge": "How a branch is merged",
   "git.settings_pull": "How Pull brings the commits of the remote",
   "git.sig_bad": "BAD signature",
@@ -331,5 +331,14 @@
   "git.worktree_force": "Remove anyway (its changes are lost)",
   "git.worktree_new": "New branch",
   "git.worktree_remove": "Remove",
-  "git.worktrees": "Worktrees (click to open as a project)"
+  "git.worktrees": "Worktrees (click to open as a project)",
+  "git.settings_pull_hint": "What Pull does with the commits it fetches: merge them into your branch, rebase your commits on top of them, or only move forward when nothing diverged.",
+  "git.settings_merge_hint": "What merging a branch does: a merge commit only when needed, never fast-forward, only fast-forward, or squash everything into one commit.",
+  "git.settings_prune": "Drop deleted branches on fetch",
+  "git.settings_prune_hint": "A fetch also forgets the remote branches that no longer exist on the server.",
+  "git.settings_autostash": "Put changes aside on pull",
+  "git.settings_autostash_hint": "What is not committed is put aside before a pull and put back after, so a pull is not refused because of it.",
+  "git.settings_sign": "Sign every commit",
+  "git.settings_sign_hint": "Each commit is signed with your GPG or SSH key, as git is set up (user.signingkey). The commit fails if no key is set.",
+  "git.settings_on": "On"
 }

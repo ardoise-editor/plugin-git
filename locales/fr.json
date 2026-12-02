@@ -274,7 +274,7 @@
   "git.search_placeholder": "Rechercher dans les commits",
   "git.search_since": "Depuis (date)",
   "git.settings_auto_fetch": "Récupérer automatiquement toutes les (minutes)",
-  "git.settings_auto_fetch_hint": "0 : jamais.",
+  "git.settings_auto_fetch_hint": "La fréquence à laquelle l’éditeur récupère le dépôt distant tout seul, pour que la branche montre les nouveautés. 0 : jamais.",
   "git.settings_merge": "Comment une branche est fusionnée",
   "git.settings_pull": "Comment Pull récupère les commits du dépôt distant",
   "git.sig_bad": "MAUVAISE signature",
@@ -331,5 +331,14 @@
   "git.worktree_force": "Supprimer quand même (ses modifications sont perdues)",
   "git.worktree_new": "Nouvelle branche",
   "git.worktree_remove": "Supprimer",
-  "git.worktrees": "Worktrees (cliquer pour ouvrir comme projet)"
+  "git.worktrees": "Worktrees (cliquer pour ouvrir comme projet)",
+  "git.settings_pull_hint": "Ce que Pull fait des commits récupérés : les fusionner dans votre branche, rebaser vos commits par-dessus, ou avancer seulement quand rien n’a divergé.",
+  "git.settings_merge_hint": "Ce que fait la fusion d’une branche : un commit de fusion seulement si besoin, jamais d’avance rapide, seulement une avance rapide, ou tout écraser en un commit.",
+  "git.settings_prune": "Supprimer les branches disparues au fetch",
+  "git.settings_prune_hint": "Un fetch oublie aussi les branches distantes qui n’existent plus sur le serveur.",
+  "git.settings_autostash": "Mettre les changements de côté au pull",
+  "git.settings_autostash_hint": "Ce qui n’est pas validé est mis de côté avant un pull puis remis après, pour que le pull ne soit pas refusé à cause de cela.",
+  "git.settings_sign": "Signer chaque commit",
+  "git.settings_sign_hint": "Chaque commit est signé avec votre clé GPG ou SSH, comme git est réglé (user.signingkey). Le commit échoue si aucune clé n’est définie.",
+  "git.settings_on": "Activé"
 }

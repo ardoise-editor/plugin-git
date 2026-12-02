@@ -257,20 +257,32 @@ pub fn settings_event(ctx: &Ctx, event: &UiEvent) {
     ctx.with(|g| match event.action.as_str() {
         "pull_mode" => {
             if let Some(mode) = crate::ui::PULL_MODES.iter().find(|(_, l)| l() == text) {
-                g.settings.pull_mode = mode.0.to_string();
+                g.draft_settings.pull_mode = mode.0.to_string();
             }
         }
         "merge_mode" => {
             if let Some(mode) = crate::ui::MERGE_MODES.iter().find(|(_, l)| l() == text) {
-                g.settings.merge_mode = mode.0.to_string();
+                g.draft_settings.merge_mode = mode.0.to_string();
             }
         }
+        "sign_commits" => g.draft_settings.sign_commits = event.checked().unwrap_or(false),
+        "fetch_prune" => g.draft_settings.fetch_prune = event.checked().unwrap_or(false),
+        "pull_autostash" => g.draft_settings.pull_autostash = event.checked().unwrap_or(false),
         "auto_fetch" => {
-            g.settings.auto_fetch_minutes = text.trim().parse().unwrap_or(0).min(24 * 60);
+            g.draft_settings.auto_fetch_minutes = text.trim().parse().unwrap_or(0).min(24 * 60);
         }
         _ => {}
     });
-    ctx.save_settings();
+    // With an editor that keeps the changes waiting, they wait; otherwise
+    // they are kept at once.
+    if ctx.with(|g| g.settings_waits) {
+        ctx.host
+            .settings_pending(crate::SETTINGS, ctx.pending_settings());
+    } else {
+        ctx.with(|g| g.settings = g.draft_settings.clone());
+        ctx.with(|g| g.settings.publish());
+        ctx.save_settings();
+    }
     ctx.render_settings();
 }
 

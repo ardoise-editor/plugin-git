@@ -116,6 +116,19 @@ pub struct Settings {
     /// Fetch every so many minutes (0: never).
     #[serde(default = "default_fetch")]
     pub auto_fetch_minutes: u32,
+    /// Every commit is signed (GPG or SSH, as git is set up).
+    #[serde(default)]
+    pub sign_commits: bool,
+    /// A fetch drops the branches the remote no longer has.
+    #[serde(default = "yes")]
+    pub fetch_prune: bool,
+    /// What is not committed is put aside during a pull.
+    #[serde(default = "yes")]
+    pub pull_autostash: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_pull() -> String {
@@ -136,11 +149,19 @@ impl Default for Settings {
             pull_mode: default_pull(),
             merge_mode: default_merge(),
             auto_fetch_minutes: 5,
+            sign_commits: false,
+            fetch_prune: true,
+            pull_autostash: true,
         }
     }
 }
 
 impl Settings {
+    /// Tells the git commands what these settings change for them.
+    pub fn publish(&self) {
+        crate::git::set_behaviour(self.sign_commits, self.fetch_prune, self.pull_autostash);
+    }
+
     pub fn pull(&self) -> PullMode {
         match self.pull_mode.as_str() {
             "rebase" => PullMode::Rebase,
@@ -207,6 +228,11 @@ pub struct Git {
     /// A button that asks to be clicked twice, and was clicked once.
     pub armed: Option<String>,
     pub settings: Settings,
+    /// What the settings panel shows and changes: with an editor that keeps
+    /// the changes waiting, it goes to `settings` on Apply only.
+    pub draft_settings: Settings,
+    /// The editor keeps the changes of the settings waiting for Apply.
+    pub settings_waits: bool,
 
     // Commit
     /// The file picked: in the index or not, and its path.
@@ -457,5 +483,17 @@ mod tests {
     fn a_branch_says_how_far_it_is_from_its_upstream() {
         assert_eq!(branch_label("main", 0, 0), "main");
         assert_eq!(branch_label("main", 2, 1), "main ↑2 ↓1");
+    }
+}
+
+#[cfg(test)]
+mod behaviour_tests {
+    use super::*;
+
+    #[test]
+    fn an_old_settings_file_keeps_the_old_behaviour_and_signing_is_off() {
+        let old: Settings = serde_json::from_str(r#"{"pull_mode":"rebase"}"#).unwrap();
+        assert!(old.fetch_prune && old.pull_autostash && !old.sign_commits);
+        assert_eq!(old.pull_mode, "rebase");
     }
 }
