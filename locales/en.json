@@ -333,5 +333,12 @@
   "git.worktree_remove": "Remove",
   "git.worktrees": "Worktrees (click to open as a project)",
   "git.settings_pull_hint": "What Pull does with the commits it fetches: merge them into your branch, rebase your commits on top of them, or only move forward when nothing diverged.",
-  "git.settings_merge_hint": "What merging a branch does: a merge commit only when needed, never fast-forward, only fast-forward, or squash everything into one commit."
+  "git.settings_merge_hint": "What merging a branch does: a merge commit only when needed, never fast-forward, only fast-forward, or squash everything into one commit.",
+  "git.settings_prune": "Drop deleted branches on fetch",
+  "git.settings_prune_hint": "A fetch also forgets the remote branches that no longer exist on the server.",
+  "git.settings_autostash": "Put changes aside on pull",
+  "git.settings_autostash_hint": "What is not committed is put aside before a pull and put back after, so a pull is not refused because of it.",
+  "git.settings_sign": "Sign every commit",
+  "git.settings_sign_hint": "Each commit is signed with your GPG or SSH key, as git is set up (user.signingkey). The commit fails if no key is set.",
+  "git.settings_on": "On"
 }

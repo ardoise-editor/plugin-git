@@ -1744,6 +1744,33 @@ pub fn settings(s: &Settings) -> Node {
             t!("git.settings_auto_fetch_hint").to_string(),
         ),
         input("auto_fetch", s.auto_fetch_minutes.to_string(), "0"),
+        field(
+            t!("git.settings_prune").to_string(),
+            t!("git.settings_prune_hint").to_string(),
+        ),
+        checkbox(
+            "fetch_prune",
+            t!("git.settings_on").to_string(),
+            s.fetch_prune,
+        ),
+        field(
+            t!("git.settings_autostash").to_string(),
+            t!("git.settings_autostash_hint").to_string(),
+        ),
+        checkbox(
+            "pull_autostash",
+            t!("git.settings_on").to_string(),
+            s.pull_autostash,
+        ),
+        field(
+            t!("git.settings_sign").to_string(),
+            t!("git.settings_sign_hint").to_string(),
+        ),
+        checkbox(
+            "sign_commits",
+            t!("git.settings_on").to_string(),
+            s.sign_commits,
+        ),
     ])
     .spacing(10.0)
 }
@@ -1755,8 +1782,8 @@ mod tests {
     #[test]
     fn the_settings_say_what_they_are_in_a_bubble_not_under_the_field() {
         let page = serde_json::to_string(&settings(&Settings::default())).unwrap();
-        // Three titles, each with its “?”.
-        assert_eq!(page.matches("\"type\":\"help\"").count(), 3);
+        // Six titles, each with its “?”.
+        assert_eq!(page.matches("\"type\":\"help\"").count(), 6);
         assert!(page.contains("auto_fetch") && page.contains("pull_mode"));
     }
 

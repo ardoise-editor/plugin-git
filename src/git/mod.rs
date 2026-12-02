@@ -16,6 +16,7 @@ pub mod tools;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -691,7 +692,10 @@ pub async fn merge_branch(repo: &Path, branch: &str, mode: MergeMode) -> Result<
 /// aside meanwhile.
 pub async fn pull(repo: &Path, mode: PullMode, from: Option<(&str, &str)>) -> Result<(), String> {
     ensure_idle(repo).await?;
-    let mut args = vec!["pull", "--autostash", mode.flag()];
+    let mut args = vec!["pull", mode.flag()];
+    if AUTOSTASH.load(Ordering::Relaxed) {
+        args.insert(1, "--autostash");
+    }
     if mode == PullMode::Merge {
         args.push("--no-edit");
     }
@@ -940,6 +944,25 @@ pub async fn delete(repo: &Path, change: &Change) -> Result<(), String> {
     }
 }
 
+/// What the settings change for the commands: sign every commit, prune on
+/// fetch, put aside what is not committed on pull.
+static SIGN: AtomicBool = AtomicBool::new(false);
+static PRUNE: AtomicBool = AtomicBool::new(true);
+static AUTOSTASH: AtomicBool = AtomicBool::new(true);
+
+pub fn set_behaviour(sign: bool, prune: bool, autostash: bool) {
+    SIGN.store(sign, Ordering::Relaxed);
+    PRUNE.store(prune, Ordering::Relaxed);
+    AUTOSTASH.store(autostash, Ordering::Relaxed);
+}
+
+/// The options of a commit, with the signing the settings ask for.
+fn signed(options: &tools::CommitOptions) -> tools::CommitOptions {
+    let mut options = options.clone();
+    options.sign |= SIGN.load(Ordering::Relaxed);
+    options
+}
+
 // ─── Commit, push… ──────────────────────────────────────────────────────────
 
 /// Commits what is staged; `amend` rewrites the last commit with it.
@@ -953,7 +976,7 @@ pub async fn commit_only(
     options: &tools::CommitOptions,
 ) -> Result<(), String> {
     run(repo, &["add", "--", path]).await?;
-    let extra = options.args();
+    let extra = signed(options).args();
     let mut args = vec!["commit", "-F", "-"];
     if amend {
         args.push("--amend");
@@ -969,7 +992,7 @@ pub async fn commit(
     amend: bool,
     options: &tools::CommitOptions,
 ) -> Result<(), String> {
-    let extra = options.args();
+    let extra = signed(options).args();
     let mut args = vec!["commit", "-F", "-"];
     if amend {
         args.push("--amend");
@@ -1034,7 +1057,11 @@ pub async fn fetch(repo: &Path) -> Result<(), String> {
     };
     run_timed(
         repo,
-        &["fetch", "--all", "--prune"],
+        if PRUNE.load(Ordering::Relaxed) {
+            &["fetch", "--all", "--prune"]
+        } else {
+            &["fetch", "--all"]
+        },
         None,
         env,
         NETWORK_TIMEOUT,

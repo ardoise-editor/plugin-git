@@ -265,6 +265,9 @@ pub fn settings_event(ctx: &Ctx, event: &UiEvent) {
                 g.draft_settings.merge_mode = mode.0.to_string();
             }
         }
+        "sign_commits" => g.draft_settings.sign_commits = event.checked().unwrap_or(false),
+        "fetch_prune" => g.draft_settings.fetch_prune = event.checked().unwrap_or(false),
+        "pull_autostash" => g.draft_settings.pull_autostash = event.checked().unwrap_or(false),
         "auto_fetch" => {
             g.draft_settings.auto_fetch_minutes = text.trim().parse().unwrap_or(0).min(24 * 60);
         }
@@ -277,6 +280,7 @@ pub fn settings_event(ctx: &Ctx, event: &UiEvent) {
             .settings_pending(crate::SETTINGS, ctx.pending_settings());
     } else {
         ctx.with(|g| g.settings = g.draft_settings.clone());
+        ctx.with(|g| g.settings.publish());
         ctx.save_settings();
     }
     ctx.render_settings();

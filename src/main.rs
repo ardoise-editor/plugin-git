@@ -91,6 +91,9 @@ impl Ctx {
                 kept.pull_mode != draft.pull_mode,
                 kept.merge_mode != draft.merge_mode,
                 kept.auto_fetch_minutes != draft.auto_fetch_minutes,
+                kept.sign_commits != draft.sign_commits,
+                kept.fetch_prune != draft.fetch_prune,
+                kept.pull_autostash != draft.pull_autostash,
             ]
             .into_iter()
             .filter(|changed| *changed)
@@ -605,6 +608,7 @@ impl Plugin for GitPlugin {
             git.settings = serde_json::from_str::<Settings>(&text).unwrap_or_default();
         }
         git.draft_settings = git.settings.clone();
+        git.settings.publish();
         let ctx = Ctx {
             shared: Arc::new(Mutex::new(git)),
             host: host.clone(),
@@ -683,6 +687,7 @@ impl Plugin for GitPlugin {
         }
         let ctx = self.ctx();
         ctx.with(|g| g.settings = g.draft_settings.clone());
+        ctx.with(|g| g.settings.publish());
         ctx.save_settings();
         host.settings_pending(SETTINGS, 0);
     }
