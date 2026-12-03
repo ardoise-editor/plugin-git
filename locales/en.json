@@ -460,5 +460,7 @@
   "git.merge_other_into": "Merge another branch into %{current}",
   "git.merge_button": "Merge",
   "git.merged_into_current": "%{name} merged into the current branch.",
-  "git.stashes_heading": "Stashes"
+  "git.stashes_heading": "Stashes",
+  "git.file_rev_pick": "Branch or tag",
+  "git.file_compare_hint": "The file as it is now, compared with its version in the branch picked."
 }

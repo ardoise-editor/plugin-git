@@ -504,9 +504,17 @@ pub(crate) fn tool_parts(g: &Git) -> Node {
         Tool::File => match &g.current_file {
             None => parts.push(text(t!("git.tool_file_none").to_string()).style(TextStyle::Muted)),
             Some(file) => {
+                // A branch or a tag to pick, or any revision to type.
+                let mut revs = branches.clone();
+                revs.extend(g.refs.tags.iter().cloned());
+                let picked = revs.iter().find(|r| **r == g.file_rev.trim()).cloned();
                 parts.extend([
                     text(file.display().to_string()).style(TextStyle::Mono),
+                    text(t!("git.file_compare_hint").to_string()).style(TextStyle::Muted),
                     row([
+                        select("file_rev_pick", revs, picked)
+                            .placeholder(t!("git.file_rev_pick").to_string())
+                            .width(220.0),
                         input(
                             "file_rev",
                             g.file_rev.clone(),
@@ -1022,6 +1030,31 @@ mod tests {
             }
         }
         find(&json, action)
+    }
+
+    #[test]
+    fn the_tool_of_a_file_offers_the_branches_and_tags_to_compare_with() {
+        let mut g = Git::new();
+        g.repo = Some("/repo".into());
+        g.tool = crate::state::Tool::File;
+        g.current_file = Some("/repo/src/a.rs".into());
+        g.refs.branches = ["main", "origin/dev"]
+            .iter()
+            .map(|n| crate::git::history::Branch {
+                name: n.to_string(),
+                sha: String::new(),
+                upstream: None,
+                current: false,
+                remote: n.contains('/'),
+                ahead: 0,
+                behind: 0,
+            })
+            .collect();
+        g.refs.tags = vec!["v1.0".into()];
+        let drawn = serde_json::to_value(tool_parts(&g)).unwrap().to_string();
+        assert!(drawn.contains("file_rev_pick"));
+        assert!(drawn.contains("\"origin/dev\"") && drawn.contains("\"v1.0\""));
+        assert!(drawn.contains("rev:compare"));
     }
 
     #[test]

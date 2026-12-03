@@ -460,5 +460,7 @@
   "git.merge_other_into": "Fusionner une autre branche dans %{current}",
   "git.merge_button": "Fusionner",
   "git.merged_into_current": "%{name} fusionnée dans la branche courante.",
-  "git.stashes_heading": "Stashes"
+  "git.stashes_heading": "Stashes",
+  "git.file_rev_pick": "Branche ou tag",
+  "git.file_compare_hint": "Le fichier tel qu'il est maintenant, comparé à sa version dans la branche choisie."
 }

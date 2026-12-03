@@ -131,12 +131,42 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
             });
         }
         "git.file_compare" | "git.file_get" => {
-            ctx.with(|g| {
-                g.tab = Tab::Tools;
-                g.tool = Tool::File;
+            // The tool of the file in its dialog, on the repository of the
+            // file, its branches and tags offered.
+            let file = context
+                .file
+                .clone()
+                .or_else(|| ctx.with(|g| g.current_file.clone()));
+            let Some(file) = file else {
+                return;
+            };
+            let ctx = ctx.clone();
+            let host = host.clone();
+            p.spawn(async move {
+                let Some(root) = git::repo_root(&file).await else {
+                    host.error(t!("git.file_no_repo"));
+                    return;
+                };
+                let other = ctx.with(|g| {
+                    g.current_file = Some(file);
+                    g.tool = Tool::File;
+                    g.tools_open = true;
+                    let other = g.repo.as_deref() != Some(root.as_path());
+                    g.repo = Some(root);
+                    other
+                });
+                if other {
+                    ctx.refresh().await;
+                } else {
+                    ctx.render();
+                }
+                let _ = host.open_dialog_with(
+                    crate::TOOLS,
+                    Tool::File.label(),
+                    "sliders-horizontal",
+                    "",
+                );
             });
-            host.show_panel(PANEL);
-            ctx.render();
         }
         "git.file_history_selection" => {
             let ctx = ctx.clone();
@@ -2449,7 +2479,7 @@ fn tool_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, text: String,
         }
 
         // The file in front
-        "file_rev" => ctx.with(|g| g.file_rev = text),
+        "file_rev" | "file_rev_pick" => ctx.with(|g| g.file_rev = text),
         "rev:compare" | "confirm:rev:get" => {
             if action == "confirm:rev:get" && !ctx.with(|g| g.confirm(action)) {
                 ctx.render();
