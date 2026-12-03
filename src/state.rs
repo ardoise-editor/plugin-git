@@ -383,6 +383,12 @@ pub struct Git {
     pub collapsed: std::collections::HashSet<String>,
     pub tools_open: bool,
     pub stash_form: bool,
+    /// The history of the branch picked in Branches: its commits, their
+    /// graph, the one picked and its files.
+    pub branch_log: Vec<Commit>,
+    pub branch_rows: Vec<GraphRow>,
+    pub branch_pick: Option<String>,
+    pub branch_files: Vec<Change>,
     /// The field of the branch a stash goes to is shown.
     pub stash_branch_asked: bool,
 

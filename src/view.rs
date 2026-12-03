@@ -523,6 +523,66 @@ fn diff_part(g: &Git) -> Node {
 
 // ─── Log ────────────────────────────────────────────────────────────────────
 
+/// The rows of a history: the graph, the branches and tags as pills, the
+/// subject, the author, the date and the hash.
+fn commit_rows(
+    g: &Git,
+    list: &[crate::git::graph::Commit],
+    graph: &[crate::git::graph::GraphRow],
+) -> Vec<CommitRow> {
+    let local: std::collections::HashSet<&str> = g
+        .refs
+        .branches
+        .iter()
+        .filter(|b| !b.remote)
+        .map(|b| b.name.as_str())
+        .collect();
+    let tags: std::collections::HashSet<&str> = g.refs.tags.iter().map(String::as_str).collect();
+    let pairs = |v: &[(usize, usize)]| -> Vec<(u16, u16)> {
+        v.iter().map(|(l, c)| (*l as u16, *c as u16)).collect()
+    };
+    list.iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let cell = graph.get(i).cloned().unwrap_or_default();
+            let refs = c
+                .refs
+                .iter()
+                .map(|r| {
+                    let name = r.trim_start_matches("HEAD -> ").trim_start_matches("tag: ");
+                    let tone = if tags.contains(name) || r.starts_with("tag: ") {
+                        Tone::Warn
+                    } else if local.contains(name) {
+                        Tone::Accent
+                    } else {
+                        Tone::Quiet
+                    };
+                    Badge {
+                        text: name.to_string(),
+                        tone,
+                    }
+                })
+                .collect();
+            CommitRow {
+                id: c.sha.clone(),
+                subject: c.subject.clone(),
+                author: c.author.clone(),
+                date: state::format_date(c.time),
+                hash: c.sha[..c.sha.len().min(7)].to_string(),
+                refs,
+                graph: GraphCell {
+                    lane: cell.lane as u16,
+                    color: cell.color as u16,
+                    through: pairs(&cell.through),
+                    from_above: pairs(&cell.from_above),
+                    to_below: pairs(&cell.to_below),
+                },
+                dim: false,
+            }
+        })
+        .collect()
+}
+
 /// The actions of a commit of the history (a right click).
 fn commit_menu() -> Vec<MenuItem> {
     vec![
@@ -616,55 +676,10 @@ fn log_view(g: &Git) -> Node {
     if g.commits.is_empty() {
         list_part.push(text(t!("git.no_commits").to_string()).style(TextStyle::Muted));
     } else {
-        let local: std::collections::HashSet<&str> = g
-            .refs
-            .branches
-            .iter()
-            .filter(|b| !b.remote)
-            .map(|b| b.name.as_str())
-            .collect();
-        let tags: std::collections::HashSet<&str> =
-            g.refs.tags.iter().map(String::as_str).collect();
-        let rows = g.commits.iter().enumerate().map(|(i, c)| {
-            let cell = g.rows.get(i).cloned().unwrap_or_default();
-            let pairs = |v: &[(usize, usize)]| -> Vec<(u16, u16)> {
-                v.iter().map(|(l, c)| (*l as u16, *c as u16)).collect()
-            };
-            let refs = c
-                .refs
-                .iter()
-                .map(|r| {
-                    let name = r.trim_start_matches("HEAD -> ").trim_start_matches("tag: ");
-                    let tone = if tags.contains(name) || r.starts_with("tag: ") {
-                        Tone::Warn
-                    } else if local.contains(name) {
-                        Tone::Accent
-                    } else {
-                        Tone::Quiet
-                    };
-                    Badge {
-                        text: name.to_string(),
-                        tone,
-                    }
-                })
-                .collect();
-            CommitRow {
-                id: c.sha.clone(),
-                subject: c.subject.clone(),
-                author: c.author.clone(),
-                date: state::format_date(c.time),
-                hash: c.sha[..c.sha.len().min(7)].to_string(),
-                refs,
-                graph: GraphCell {
-                    lane: cell.lane as u16,
-                    color: cell.color as u16,
-                    through: pairs(&cell.through),
-                    from_above: pairs(&cell.from_above),
-                    to_below: pairs(&cell.to_below),
-                },
-                dim: !(g.in_head.is_empty() || g.in_head.contains(&c.sha)),
-            }
-        });
+        let mut rows = commit_rows(g, &g.commits, &g.rows);
+        for r in &mut rows {
+            r.dim = !(g.in_head.is_empty() || g.in_head.contains(&r.id));
+        }
         let mut history = commits("commits", rows).row_menu(commit_menu());
         if let Some(sha) = g.selected.last() {
             history = history.selected(sha.clone());
@@ -1012,6 +1027,44 @@ fn branch_card(g: &Git, current: &str) -> Node {
             ),
         ])
         .spacing(8.0)]));
+    }
+    // Its history: the commits, the files of the one picked, its diff.
+    if !g.branch_log.is_empty() {
+        let mut history = commits(
+            "branch_commits",
+            commit_rows(g, &g.branch_log, &g.branch_rows),
+        );
+        if let Some(sha) = &g.branch_pick {
+            history = history.selected(sha.clone());
+        }
+        let mut files = list(
+            "branch_files",
+            g.branch_files.iter().map(|c| {
+                item(c.path.clone(), name_of(&c.path))
+                    .detail(dir_of(&c.path))
+                    .badge(c.kind.letter(), tone_of(c.kind))
+            }),
+        );
+        if let Some((_, c)) = g.panel_diff.as_ref().and_then(|d| d.current()) {
+            files = files.selected(c.path.clone());
+        }
+        parts.push(
+            split(
+                scroll(history),
+                split(
+                    column([
+                        caption(t!("git.n_files", n = g.branch_files.len()).to_string()),
+                        scroll(files),
+                    ])
+                    .spacing(6.0),
+                    diff_part(g),
+                    0.3,
+                )
+                .resizable("branch-files"),
+                0.45,
+            )
+            .resizable("branch-log"),
+        );
     }
     column(parts).spacing(10.0).padding(8.0)
 }

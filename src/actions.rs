@@ -1264,14 +1264,47 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
         // ── Branches ───────────────────────────────────────────────────
         "refs" => {
             if let Some((item, how)) = event.tree_item() {
-                if how == TreeAction::Click {
+                if how == TreeAction::Click && !item.starts_with("g:") {
+                    let reference = item.to_string();
                     ctx.with(|g| {
-                        g.reference = Some(item.to_string());
+                        g.reference = Some(reference.clone());
                         g.ref_dialog = None;
+                        g.branch_log.clear();
+                        g.branch_rows.clear();
+                        g.branch_files.clear();
+                        g.branch_pick = None;
+                        g.panel_diff = None;
+                    });
+                    ctx.render();
+                    let ctx = ctx.clone();
+                    p.spawn(async move { ctx.load_branch_log(reference).await });
+                } else if how == TreeAction::Toggle {
+                    let group = item.to_string();
+                    ctx.with(|g| {
+                        if !g.collapsed.remove(&group) {
+                            g.collapsed.insert(group);
+                        }
                     });
                     ctx.render();
                 }
             }
+        }
+        "branch_commits" => {
+            let ctx = ctx.clone();
+            p.spawn(async move { ctx.pick_branch_commit(text).await });
+        }
+        "branch_files" => {
+            let (Some(sha), files) = ctx.with(|g| (g.branch_pick.clone(), g.branch_files.clone()))
+            else {
+                return;
+            };
+            let start = files.iter().position(|c| c.path == text).unwrap_or(0);
+            let files = files
+                .into_iter()
+                .map(|c| (Source::Commit(sha.clone()), c))
+                .collect();
+            let ctx = ctx.clone();
+            p.spawn(async move { ctx.show_in_panel(files, start).await });
         }
         "branch_filter" => {
             ctx.with(|g| g.branch_filter = text);

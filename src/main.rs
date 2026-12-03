@@ -328,6 +328,71 @@ impl Ctx {
         self.render();
     }
 
+    /// The history of the branch (or tag) picked in Branches, then its first
+    /// commit.
+    pub async fn load_branch_log(&self, reference: String) {
+        let Some(repo) = self.repo() else {
+            return;
+        };
+        let rev = reference
+            .split_once(':')
+            .map_or(reference.as_str(), |(_, n)| n)
+            .to_string();
+        let commits = history::log_filtered(&repo, &rev, 200, None, None, &Default::default())
+            .await
+            .unwrap_or_default();
+        let first = commits.first().map(|c| c.sha.clone());
+        let fresh = self.with(|g| {
+            if g.reference.as_deref() != Some(reference.as_str()) {
+                return false;
+            }
+            g.branch_rows = git::graph::layout(&commits);
+            g.branch_log = commits;
+            g.branch_pick = None;
+            g.branch_files.clear();
+            true
+        });
+        if !fresh {
+            return;
+        }
+        self.render();
+        if let Some(sha) = first {
+            self.pick_branch_commit(sha).await;
+        }
+    }
+
+    /// A commit of the history of a branch: its files, the first in the diff.
+    pub async fn pick_branch_commit(&self, sha: String) {
+        let Some(repo) = self.repo() else {
+            return;
+        };
+        let Some(commit) = self.with(|g| {
+            g.branch_pick = Some(sha.clone());
+            g.branch_log.iter().find(|c| c.sha == sha).cloned()
+        }) else {
+            return;
+        };
+        let files = history::commit_files(&repo, &commit)
+            .await
+            .unwrap_or_default();
+        let shown: Vec<(Source, Change)> = files
+            .iter()
+            .map(|c| (Source::Commit(sha.clone()), c.clone()))
+            .collect();
+        let still = self.with(|g| {
+            let still = g.branch_pick.as_deref() == Some(sha.as_str());
+            if still {
+                g.branch_files = files;
+            }
+            still
+        });
+        if still && !shown.is_empty() {
+            self.show_in_panel(shown, 0).await;
+        } else {
+            self.render();
+        }
+    }
+
     /// Shows the diff of one of `files` in the panel itself, the others a
     /// click of its arrows away.
     pub async fn show_in_panel(&self, files: Vec<(Source, Change)>, index: usize) {
