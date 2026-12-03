@@ -2528,7 +2528,11 @@ fn tool_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, text: String,
         }
 
         // The file in front
-        "file_rev" | "file_rev_pick" => ctx.with(|g| g.file_rev = text),
+        "file_rev" | "file_rev_pick" => {
+            // Drawn again: the branch shows as picked, Compare wakes up.
+            ctx.with(|g| g.file_rev = text);
+            ctx.render();
+        }
         "rev:compare" | "confirm:rev:get" => {
             if action == "confirm:rev:get" && !ctx.with(|g| g.confirm(action)) {
                 ctx.render();

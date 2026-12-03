@@ -1236,6 +1236,63 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// What the plugin wrote to the editor, kept to be read back.
+    #[derive(Clone, Default)]
+    struct Sent(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_branch_picked_in_the_compare_dialog_draws_it_again() {
+        let sent = Sent::default();
+        let host = Host::to_writer(sent.clone());
+        let mut git = Git::new();
+        git.repo = Some("/repo".into());
+        git.tool = state::Tool::File;
+        git.tools_open = true;
+        git.file_target = Some("/repo/a.rs".into());
+        git.refs.branches = vec![history::Branch {
+            name: "main".into(),
+            sha: String::new(),
+            upstream: None,
+            current: false,
+            remote: false,
+            ahead: 0,
+            behind: 0,
+        }];
+        let ctx = Ctx {
+            shared: Arc::new(Mutex::new(git)),
+            host: host.clone(),
+            data_dir: Arc::default(),
+            open: Arc::default(),
+        };
+        let plugin = GitPlugin {
+            ctx: Some(ctx.clone()),
+            runtime: tokio::runtime::Runtime::new().unwrap(),
+        };
+        let event = UiEvent {
+            panel: TOOLS.into(),
+            action: "file_rev_pick".into(),
+            value: Some(serde_json::json!("main")),
+        };
+        actions::event(&plugin, &ctx, &host, &event);
+        // The dialog is drawn again with the branch picked: Compare can run.
+        let out = String::from_utf8(sent.0.lock().unwrap().clone()).unwrap();
+        let drawn = out
+            .split("Content-Length")
+            .find(|m| m.contains("\"panel\":\"tools\""));
+        let drawn = drawn.expect("the dialog is drawn again");
+        assert!(drawn.contains("\"selected\":\"main\""));
+    }
+
     fn line(sha: &str, author: &str) -> history::BlameLine {
         history::BlameLine {
             sha: sha.into(),
