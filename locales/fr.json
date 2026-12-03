@@ -381,5 +381,18 @@
   "git.branch_nothing_new": "Rien qui ne soit déjà dans %{base}",
   "git.whole_history": "Tout l'historique",
   "git.compare_to": "Comparer à",
-  "git.branch_all_commits": "%{n} commits"
+  "git.branch_all_commits": "%{n} commits",
+  "git.rebase_hint": "Ctrl+clic, Maj+clic pour en choisir plusieurs ; glissez un commit pour le déplacer",
+  "git.rebase_reset": "Annuler les changements",
+  "git.rebase_run": "Lancer le rebase",
+  "git.rebase_not_here": "Cet historique ne peut pas être réorganisé ici : %{why}",
+  "git.rebased": "Rebase terminé.",
+  "git.rb_squash": "Squash",
+  "git.rb_fixup": "Fixup",
+  "git.rb_drop": "Supprimer",
+  "git.pill_squash": "squash",
+  "git.pill_fixup": "fixup",
+  "git.pill_drop": "supprimé",
+  "git.pill_reword": "reformulé",
+  "git.pill_edit": "arrêt"
 }

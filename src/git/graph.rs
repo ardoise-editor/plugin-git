@@ -2,7 +2,7 @@
 //! rows, computed from the parents alone.
 
 /// A commit, as the log lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Commit {
     pub sha: String,
     pub parents: Vec<String>,

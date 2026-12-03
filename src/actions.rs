@@ -664,6 +664,7 @@ fn confirm_label(action: &str) -> String {
         "confirm:ref:delete_remote_tag" => "git.delete_remote_tag",
         "confirm:stash:drop" => "git.stash_drop",
         "confirm:cfile:remove" => "git.file_remove",
+        "confirm:rebase:run" => "git.rebase_run",
         _ => "git.confirm_generic",
     };
     t!(key).to_string()
@@ -1305,8 +1306,96 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             }
         }
         "branch_commits" => {
-            let ctx = ctx.clone();
-            p.spawn(async move { ctx.pick_branch_commit(text).await });
+            let value = event.value.clone().unwrap_or_default();
+            let item = value
+                .get("item")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or(text);
+            if value.get("kind").and_then(|v| v.as_str()) == Some("move") {
+                // A commit dropped on another: the plan follows.
+                let to = value.get("to").and_then(|v| v.as_str()).unwrap_or_default();
+                ctx.with(|g| {
+                    if let Some(plan) = &mut g.branch_plan {
+                        crate::plan_edit::move_item(plan, &item, to);
+                    }
+                });
+                ctx.render();
+                return;
+            }
+            let ctrl = value.get("ctrl").and_then(|v| v.as_bool()).unwrap_or(false);
+            let shift = value
+                .get("shift")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let pick = ctx.with(|g| {
+                if ctrl {
+                    if let Some(i) = g.branch_marked.iter().position(|s| *s == item) {
+                        g.branch_marked.remove(i);
+                    } else {
+                        g.branch_marked.push(item.clone());
+                    }
+                    g.branch_anchor = Some(item.clone());
+                    false
+                } else if shift {
+                    let shown = crate::view::branch_shown(g);
+                    let anchor = g.branch_anchor.clone().unwrap_or_else(|| item.clone());
+                    g.branch_marked = crate::plan_edit::range(&shown, &anchor, &item);
+                    false
+                } else {
+                    g.branch_marked = vec![item.clone()];
+                    g.branch_anchor = Some(item.clone());
+                    true
+                }
+            });
+            ctx.render();
+            if pick {
+                let ctx = ctx.clone();
+                p.spawn(async move { ctx.pick_branch_commit(item).await });
+            }
+        }
+        "rebase:squash" | "rebase:fixup" | "rebase:drop" | "rebase:reset" => {
+            ctx.with(|g| {
+                let marked = g.branch_marked.clone();
+                let orig = g.branch_plan_orig.clone();
+                let Some(plan) = &mut g.branch_plan else {
+                    return;
+                };
+                match action {
+                    "rebase:squash" => {
+                        crate::plan_edit::fold(plan, &marked, history::PlanAction::Squash);
+                    }
+                    "rebase:fixup" => {
+                        crate::plan_edit::fold(plan, &marked, history::PlanAction::Fixup);
+                    }
+                    "rebase:drop" => crate::plan_edit::toggle_drop(plan, &marked),
+                    _ => *plan = orig,
+                }
+            });
+            ctx.render();
+        }
+        "confirm:rebase:run" => {
+            let Some((base, plan, reference)) = ctx.with(|g| {
+                Some((
+                    g.branch_plan_base.clone(),
+                    g.branch_plan.clone()?,
+                    g.reference.clone()?,
+                ))
+            }) else {
+                return;
+            };
+            let ctx2 = ctx.clone();
+            p.spawn(async move {
+                ctx2.act(t!("git.rebase").to_string(), async {
+                    let repo = ctx2.repo().ok_or_else(String::new)?;
+                    ok(
+                        history::interactive_rebase(&repo, base.as_deref(), &plan).await,
+                        t!("git.rebased"),
+                    )
+                })
+                .await;
+                ctx2.load_branch_log(reference).await;
+            });
         }
         "branch_files" => {
             let (Some(sha), files) = ctx.with(|g| (g.branch_pick.clone(), g.branch_files.clone()))
@@ -2381,7 +2470,7 @@ fn tool_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, text: String,
             });
             ctx.render();
         }
-        "rebase:run" => {
+        "confirm:rebase:run" => {
             let (branch, options) = ctx.with(|g| (g.rebase_branch.clone(), g.rebase.clone()));
             if branch.is_empty() && !options.root {
                 return;

@@ -391,6 +391,15 @@ pub struct Git {
     /// The base the user chose for the histories of the branches: a branch,
     /// or the empty text for the whole history (none: the default one).
     pub branch_compare: Option<String>,
+    /// The rebase being drawn on the history of the branch in front: the
+    /// plan as edited, as it was, where it starts from, why there is none.
+    pub branch_plan: Option<Vec<PlanItem>>,
+    pub branch_plan_orig: Vec<PlanItem>,
+    pub branch_plan_base: Option<String>,
+    pub branch_plan_error: Option<String>,
+    /// The commits picked together, and the one a Shift+click goes from.
+    pub branch_marked: Vec<String>,
+    pub branch_anchor: Option<String>,
     pub branch_rows: Vec<GraphRow>,
     pub branch_pick: Option<String>,
     pub branch_files: Vec<Change>,

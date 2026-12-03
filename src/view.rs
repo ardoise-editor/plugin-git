@@ -583,6 +583,62 @@ fn commit_rows(
         .collect()
 }
 
+/// The ids of the history of the branch as it is shown (newest first).
+pub fn branch_shown(g: &Git) -> Vec<String> {
+    match &g.branch_plan {
+        Some(plan) => plan.iter().rev().map(|p| p.sha.clone()).collect(),
+        None => g.branch_log.iter().map(|c| c.sha.clone()).collect(),
+    }
+}
+
+/// The rows of the rebase being drawn, newest first: one lane, each with
+/// what is done to it.
+fn plan_rows(g: &Git, plan: &[crate::git::history::PlanItem]) -> Vec<CommitRow> {
+    use crate::git::history::PlanAction;
+    let n = plan.len();
+    plan.iter()
+        .rev()
+        .enumerate()
+        .map(|(i, item)| {
+            let commit = g.branch_log.iter().find(|c| c.sha == item.sha);
+            let mut refs = Vec::new();
+            let (word, tone) = match item.action {
+                PlanAction::Squash => (Some(t!("git.pill_squash")), Tone::Accent),
+                PlanAction::Fixup => (Some(t!("git.pill_fixup")), Tone::Accent),
+                PlanAction::Drop => (Some(t!("git.pill_drop")), Tone::Warn),
+                PlanAction::Reword => (Some(t!("git.pill_reword")), Tone::Quiet),
+                PlanAction::Edit => (Some(t!("git.pill_edit")), Tone::Quiet),
+                PlanAction::Pick => (None, Tone::Quiet),
+            };
+            if let Some(word) = word {
+                refs.push(Badge {
+                    text: word.to_string(),
+                    tone,
+                });
+            }
+            let mut cell = GraphCell::default();
+            if i > 0 {
+                cell.from_above = vec![(0, 0)];
+            }
+            if i + 1 < n {
+                cell.to_below = vec![(0, 0)];
+            }
+            CommitRow {
+                id: item.sha.clone(),
+                subject: item.subject.clone(),
+                author: commit.map(|c| c.author.clone()).unwrap_or_default(),
+                date: commit
+                    .map(|c| state::format_date(c.time))
+                    .unwrap_or_default(),
+                hash: item.sha[..item.sha.len().min(7)].to_string(),
+                refs,
+                graph: cell,
+                dim: item.action == PlanAction::Drop,
+            }
+        })
+        .collect()
+}
+
 /// The actions of a commit of the history (a right click).
 fn commit_menu() -> Vec<MenuItem> {
     vec![
@@ -1060,11 +1116,61 @@ fn branch_card(g: &Git, current: &str) -> Node {
         ])
         .spacing(8.0),
     );
-    if !g.branch_log.is_empty() {
-        let mut history = commits(
-            "branch_commits",
-            commit_rows(g, &g.branch_log, &g.branch_rows),
+    if let Some(error) = &g.branch_plan_error {
+        parts.push(
+            text(t!("git.rebase_not_here", why = error.as_str()).to_string())
+                .style(TextStyle::Muted),
         );
+    }
+    if let Some(plan) = &g.branch_plan {
+        // The rebase drawn on the history: what can be done to the commits
+        // picked, and the run.
+        let n = g.branch_marked.len();
+        let changed = *plan != g.branch_plan_orig;
+        parts.push(
+            row([
+                labelled(
+                    t!("git.rb_squash").to_string(),
+                    "rebase:squash",
+                    "git-merge",
+                    free && n >= 2,
+                ),
+                labelled(
+                    t!("git.rb_fixup").to_string(),
+                    "rebase:fixup",
+                    "git-commit-horizontal",
+                    free && n >= 2,
+                ),
+                labelled(
+                    t!("git.rb_drop").to_string(),
+                    "rebase:drop",
+                    "trash-2",
+                    free && n >= 1,
+                )
+                .button_style(ButtonStyle::Danger),
+                Node::Fill,
+                button(t!("git.rebase_reset").to_string(), "rebase:reset").enabled(changed),
+                labelled(
+                    t!("git.rebase_run").to_string(),
+                    "confirm:rebase:run",
+                    "play",
+                    free && changed,
+                )
+                .button_style(ButtonStyle::Primary),
+            ])
+            .spacing(6.0),
+        );
+        parts.push(text(t!("git.rebase_hint").to_string()).style(TextStyle::Muted));
+    }
+    if !g.branch_log.is_empty() {
+        let rows = match &g.branch_plan {
+            Some(plan) => plan_rows(g, plan),
+            None => commit_rows(g, &g.branch_log, &g.branch_rows),
+        };
+        let mut history = commits("branch_commits", rows);
+        if g.branch_plan.is_some() {
+            history = history.reorderable(g.branch_marked.clone());
+        }
         if let Some(sha) = &g.branch_pick {
             history = history.selected(sha.clone());
         }

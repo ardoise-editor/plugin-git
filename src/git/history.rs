@@ -1124,7 +1124,7 @@ impl PlanAction {
         PlanAction::Drop,
     ];
 
-    fn folds(self) -> bool {
+    pub fn folds(self) -> bool {
         matches!(self, PlanAction::Squash | PlanAction::Fixup)
     }
 }

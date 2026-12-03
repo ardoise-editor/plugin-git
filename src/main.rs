@@ -13,6 +13,7 @@ i18n!("locales", fallback = "en");
 mod actions;
 mod fsutil;
 mod git;
+mod plan_edit;
 mod state;
 mod ui;
 mod view;
@@ -368,6 +369,32 @@ impl Ctx {
         });
         if !fresh {
             return;
+        }
+        // The branch in front: its history can be rebased from here.
+        let plan = self.with(|g| {
+            let current = g
+                .status
+                .as_ref()
+                .map(|s| s.branch.clone())
+                .unwrap_or_default();
+            g.branch_plan = None;
+            g.branch_plan_orig.clear();
+            g.branch_plan_error = None;
+            g.branch_marked.clear();
+            g.branch_anchor = None;
+            (reference == format!("b:{current}"))
+                .then(|| g.branch_log.last().map(|c| c.parents.first().cloned()))
+                .flatten()
+        });
+        if let Some(base) = plan {
+            match history::plan_from(&repo, base.as_deref()).await {
+                Ok(plan) => self.with(|g| {
+                    g.branch_plan_orig = plan.clone();
+                    g.branch_plan = Some(plan);
+                    g.branch_plan_base = base;
+                }),
+                Err(e) => self.with(|g| g.branch_plan_error = Some(e)),
+            }
         }
         self.render();
         if let Some(sha) = first {
