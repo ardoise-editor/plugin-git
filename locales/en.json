@@ -112,9 +112,9 @@
   "git.file_get_revision": "Get from a branch or revision…",
   "git.file_gone": "This file no longer exists",
   "git.file_got": "File restored from that revision.",
-  "git.file_history": "Show history",
+  "git.file_history": "History of the file",
   "git.file_history_of": "History of %{file}",
-  "git.file_history_selection": "Show history for the selection",
+  "git.file_history_selection": "Selected lines",
   "git.file_ignored": "Added to .gitignore.",
   "git.file_ignored_untracked": "Added to .gitignore, and taken out of git (the file stays on disk).",
   "git.file_no_repo": "This file is not in a Git repository",
@@ -462,5 +462,12 @@
   "git.merged_into_current": "%{name} merged into the current branch.",
   "git.stashes_heading": "Stashes",
   "git.file_rev_pick": "Branch or tag",
-  "git.file_compare_hint": "The file as it is now, compared with its version in the branch picked."
+  "git.file_compare_hint": "The file as it is now, against its version in the branch picked.",
+  "git.file_compare_with": "Compare with",
+  "git.file_rev_typed": "or a commit…",
+  "git.file_compare_button": "Compare",
+  "git.file_take": "Take this version…",
+  "git.file_history_caption": "History",
+  "git.blame_short": "Annotate (blame)",
+  "git.tool_file_sub": "Compare with a branch, take a version, history"
 }

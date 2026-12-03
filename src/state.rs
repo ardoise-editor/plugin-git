@@ -78,9 +78,17 @@ impl Tool {
     }
 
     /// Its picto in the menu "More".
+    /// What the tool is for, under its title in its dialog.
+    pub fn subtitle(self) -> String {
+        match self {
+            Tool::File => t!("git.tool_file_sub").to_string(),
+            _ => String::new(),
+        }
+    }
+
     pub fn icon(self) -> &'static str {
         match self {
-            Tool::File => "file",
+            Tool::File => "file-diff",
             Tool::Push => "upload",
             Tool::Remotes => "cloud",
             Tool::Patch => "file-diff",

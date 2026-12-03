@@ -489,6 +489,94 @@ fn identity_parts(g: &Git, free: bool, parts: &mut Vec<Node>) {
     ]);
 }
 
+/// The tool of a file: its name, a branch to compare it with or take it
+/// from, its history.
+fn file_tool(g: &Git, file: &std::path::Path, branches: Vec<String>, free: bool) -> Vec<Node> {
+    // Its name in bold, its folder in the repository beside it.
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let inside = g
+        .repo
+        .as_deref()
+        .and_then(|r| file.strip_prefix(r).ok())
+        .unwrap_or(file);
+    let dir = inside
+        .parent()
+        .map(|d| d.display().to_string())
+        .filter(|d| !d.is_empty())
+        .map(|d| format!("{d}/"))
+        .unwrap_or_default();
+    // A branch or a tag to pick, or any commit to type.
+    let mut revs = branches;
+    revs.extend(g.refs.tags.iter().cloned());
+    let rev = g.file_rev.trim();
+    let picked = revs.iter().find(|r| *r == rev).cloned();
+    let chosen = !rev.is_empty();
+    let take = if g.armed.as_deref() == Some("confirm:rev:get") {
+        button(t!("git.branch_confirm").to_string(), "confirm:rev:get")
+            .icon("archive-restore")
+            .with_label()
+            .button_style(ButtonStyle::Danger)
+    } else {
+        button(t!("git.file_take").to_string(), "confirm:rev:get")
+            .icon("archive-restore")
+            .with_label()
+    };
+    let history =
+        |label: String, action: &str, picto: &str| button(label, action).icon(picto).with_label();
+    vec![
+        row([
+            text(name).style(TextStyle::Bold).icon("file-code"),
+            text(dir).style(TextStyle::Muted),
+        ])
+        .spacing(6.0),
+        separator(),
+        text(t!("git.file_compare_with").to_string()).style(TextStyle::Caption),
+        row([
+            select("file_rev_pick", revs, picked.clone())
+                .placeholder(t!("git.file_rev_pick").to_string())
+                .width(240.0),
+            // Typed only: a branch picked is not said twice.
+            input(
+                "file_rev",
+                if picked.is_some() {
+                    String::new()
+                } else {
+                    g.file_rev.clone()
+                },
+                t!("git.file_rev_typed").to_string(),
+            )
+            .icon("hash")
+            .on_submit("rev:compare"),
+        ])
+        .spacing(8.0),
+        text(t!("git.file_compare_hint").to_string()).style(TextStyle::Muted),
+        row([
+            button(t!("git.file_compare_button").to_string(), "rev:compare")
+                .icon("git-compare")
+                .with_label()
+                .button_style(ButtonStyle::Primary)
+                .enabled(free && chosen),
+            take.enabled(free && chosen),
+        ])
+        .spacing(8.0),
+        separator(),
+        text(t!("git.file_history_caption").to_string()).style(TextStyle::Caption),
+        row([
+            history(t!("git.file_history").to_string(), "rev:history", "history"),
+            history(
+                t!("git.file_history_selection").to_string(),
+                "rev:lines",
+                "text-cursor-input",
+            ),
+            history(t!("git.blame_short").to_string(), "rev:blame", "user"),
+        ])
+        .spacing(8.0),
+    ]
+}
+
 /// The tool picked, in the dialog of the tools (its title says which).
 pub(crate) fn tool_parts(g: &Git) -> Node {
     let free = g.busy.is_none();
@@ -503,49 +591,7 @@ pub(crate) fn tool_parts(g: &Git) -> Node {
     match g.tool {
         Tool::File => match &g.current_file {
             None => parts.push(text(t!("git.tool_file_none").to_string()).style(TextStyle::Muted)),
-            Some(file) => {
-                // A branch or a tag to pick, or any revision to type.
-                let mut revs = branches.clone();
-                revs.extend(g.refs.tags.iter().cloned());
-                let picked = revs.iter().find(|r| **r == g.file_rev.trim()).cloned();
-                parts.extend([
-                    text(file.display().to_string()).style(TextStyle::Mono),
-                    text(t!("git.file_compare_hint").to_string()).style(TextStyle::Muted),
-                    row([
-                        select("file_rev_pick", revs, picked)
-                            .placeholder(t!("git.file_rev_pick").to_string())
-                            .width(220.0),
-                        input(
-                            "file_rev",
-                            g.file_rev.clone(),
-                            t!("git.pick_placeholder").to_string(),
-                        )
-                        .on_submit("rev:compare"),
-                        tool_button(
-                            t!("git.file_compare_revision").to_string(),
-                            "rev:compare",
-                            free,
-                        ),
-                        armed_button(
-                            g,
-                            t!("git.file_get_revision").to_string(),
-                            "confirm:rev:get",
-                            free,
-                        ),
-                    ])
-                    .spacing(6.0),
-                    row([
-                        tool_button(t!("git.file_history").to_string(), "rev:history", true),
-                        tool_button(
-                            t!("git.file_history_selection").to_string(),
-                            "rev:lines",
-                            true,
-                        ),
-                        tool_button(t!("git.blame").to_string(), "rev:blame", true),
-                    ])
-                    .spacing(6.0),
-                ]);
-            }
+            Some(file) => parts.extend(file_tool(g, file, branches, free)),
         },
         Tool::Push => {
             let tags = push_tags();

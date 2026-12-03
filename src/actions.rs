@@ -160,8 +160,8 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                 let _ = host.open_dialog_with(
                     crate::TOOLS,
                     Tool::File.label(),
-                    "sliders-horizontal",
-                    "",
+                    Tool::File.icon(),
+                    Tool::File.subtitle(),
                 );
                 ctx.render();
                 if other {
@@ -512,7 +512,8 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
             g.tools_open = true;
         });
         ctx.render();
-        let _ = host.open_dialog_with(crate::TOOLS, tool.label(), "sliders-horizontal", "");
+        // Its own picto and what it is for, as the other dialogs.
+        let _ = host.open_dialog_with(crate::TOOLS, tool.label(), tool.icon(), tool.subtitle());
         tool_opened(p, ctx);
         return true;
     }
