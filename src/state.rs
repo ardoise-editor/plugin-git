@@ -388,6 +388,9 @@ pub struct Git {
     pub branch_log: Vec<Commit>,
     /// What the history of the branch leaves out (the commits of the base).
     pub branch_base: Option<String>,
+    /// The base the user chose for the histories of the branches: a branch,
+    /// or the empty text for the whole history (none: the default one).
+    pub branch_compare: Option<String>,
     pub branch_rows: Vec<GraphRow>,
     pub branch_pick: Option<String>,
     pub branch_files: Vec<Change>,

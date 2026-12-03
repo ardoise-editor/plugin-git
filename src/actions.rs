@@ -1289,6 +1289,21 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 }
             }
         }
+        "branch_base" => {
+            let whole = t!("git.whole_history").to_string();
+            let reference = ctx.with(|g| {
+                g.branch_compare = Some(if text == whole {
+                    String::new()
+                } else {
+                    text.clone()
+                });
+                g.reference.clone()
+            });
+            if let Some(reference) = reference {
+                let ctx = ctx.clone();
+                p.spawn(async move { ctx.load_branch_log(reference).await });
+            }
+        }
         "branch_commits" => {
             let ctx = ctx.clone();
             p.spawn(async move { ctx.pick_branch_commit(text).await });

@@ -378,5 +378,8 @@
   "git.view_log": "Log",
   "git.view_stash": "Stash",
   "git.branch_new_commits": "%{n} commits that %{base} does not have",
-  "git.branch_nothing_new": "Nothing that %{base} does not already have"
+  "git.branch_nothing_new": "Nothing that %{base} does not already have",
+  "git.whole_history": "The whole history",
+  "git.compare_to": "Compare with",
+  "git.branch_all_commits": "%{n} commits"
 }

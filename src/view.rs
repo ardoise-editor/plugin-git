@@ -1029,18 +1029,37 @@ fn branch_card(g: &Git, current: &str) -> Node {
         .spacing(8.0)]));
     }
     // Its history: the commits, the files of the one picked, its diff.
-    if let Some(base) = &g.branch_base {
-        let said = if g.branch_log.is_empty() {
-            t!("git.branch_nothing_new", base = base.as_str())
-        } else {
-            t!(
-                "git.branch_new_commits",
-                n = g.branch_log.len(),
-                base = base.as_str()
-            )
-        };
-        parts.push(text(said.to_string()).style(TextStyle::Muted));
-    }
+    // What its history is compared with: a branch picked, or all of it.
+    let whole = t!("git.whole_history").to_string();
+    let mut bases = vec![whole.clone()];
+    bases.extend(
+        g.refs
+            .branches
+            .iter()
+            .filter(|b| b.name != name)
+            .map(|b| b.name.clone()),
+    );
+    let shown = g.branch_base.clone().unwrap_or(whole);
+    let said = match &g.branch_base {
+        Some(base) if g.branch_log.is_empty() => {
+            t!("git.branch_nothing_new", base = base.as_str()).to_string()
+        }
+        Some(base) => t!(
+            "git.branch_new_commits",
+            n = g.branch_log.len(),
+            base = base.as_str()
+        )
+        .to_string(),
+        None => t!("git.branch_all_commits", n = g.branch_log.len()).to_string(),
+    };
+    parts.push(
+        row([
+            text(t!("git.compare_to").to_string()),
+            select("branch_base", bases, Some(shown)),
+            text(said).style(TextStyle::Muted),
+        ])
+        .spacing(8.0),
+    );
     if !g.branch_log.is_empty() {
         let mut history = commits(
             "branch_commits",

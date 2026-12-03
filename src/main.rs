@@ -340,9 +340,13 @@ impl Ctx {
             .to_string();
         // Only the commits of the branch: those the base branch does not
         // have (the base itself shows its own history).
-        let base = history::base_branch(&repo)
-            .await
-            .filter(|b| *b != rev && b.strip_prefix("origin/") != Some(rev.as_str()));
+        let chosen = self.with(|g| g.branch_compare.clone());
+        let base = match chosen {
+            Some(name) if name.is_empty() => None,
+            Some(name) => Some(name),
+            None => history::base_branch(&repo).await,
+        }
+        .filter(|b| *b != rev && b.strip_prefix("origin/") != Some(rev.as_str()));
         let range = match &base {
             Some(base) => format!("{base}..{rev}"),
             None => rev.clone(),
