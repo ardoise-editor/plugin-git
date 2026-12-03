@@ -628,6 +628,15 @@ fn diff_part(g: &Git) -> Node {
     if let Some(action) = rollback {
         node = node.on_rollback(action);
     }
+    // Its right side is the file now: the editor shows its problems there.
+    if matches!(
+        source,
+        Source::Unstaged | Source::Untracked | Source::Tree(_)
+    ) {
+        if let (Some(repo), Some((_, change))) = (&g.repo, d.current()) {
+            node = node.diff_file(repo.join(&change.path));
+        }
+    }
     // What it is of, on its line of arrows (the design's pill).
     let tone = match source {
         Source::Unstaged | Source::Untracked => Tone::Warn,
@@ -1673,6 +1682,34 @@ pub fn tools_dialog(g: &Git) -> Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_diff_of_the_working_tree_names_its_file_for_its_problems() {
+        let change = Change {
+            path: "src/a.ts".into(),
+            from: None,
+            kind: Kind::Modified,
+        };
+        let mut g = Git::new();
+        g.repo = Some("/repo".into());
+        g.tab = crate::state::Tab::Commit;
+        let shown = |g: &mut Git, source: Source| {
+            g.panel_diffs.insert(
+                crate::state::Tab::Commit,
+                crate::state::PanelDiff {
+                    files: vec![(source, change.clone())],
+                    index: 0,
+                    options: Default::default(),
+                    patch: String::new(),
+                    label: String::new(),
+                },
+            );
+            serde_json::to_string(&diff_part(g)).unwrap()
+        };
+        assert!(shown(&mut g, Source::Unstaged).contains("\"file\":\"/repo/src/a.ts\""));
+        // A commit's diff: its right side is not the file now.
+        assert!(!shown(&mut g, Source::Commit("abc".into())).contains("\"file\""));
+    }
 
     #[test]
     fn a_file_is_staged_or_unstaged_from_its_menu() {
