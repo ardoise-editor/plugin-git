@@ -94,7 +94,10 @@ fn toolbar(g: &Git) -> Node {
             .iter()
             .filter(|b| !b.remote && !b.current && b.name != status.branch)
             .take(30)
-            .map(|b| MenuItem::new(b.name.clone(), format!("branch:checkout:{}", b.name)))
+            .map(|b| {
+                MenuItem::new(b.name.clone(), format!("branch:checkout:{}", b.name))
+                    .icon("git-branch")
+            })
             .collect();
         menu.push(MenuItem::new(
             t!("git.new_branch_here").to_string(),
@@ -201,7 +204,10 @@ fn toolbar(g: &Git) -> Node {
     let more: Vec<MenuItem> = Tool::ALL
         .iter()
         .filter(|tool| in_repo || matches!(tool, Tool::Clone | Tool::Repos))
-        .map(|tool| MenuItem::new(format!("{}…", tool.label()), format!("tools:{}", tool.id())))
+        .map(|tool| {
+            MenuItem::new(format!("{}…", tool.label()), format!("tools:{}", tool.id()))
+                .icon(tool.icon())
+        })
         .collect();
     parts.push(
         button(t!("git.more").to_string(), "")
@@ -255,29 +261,27 @@ fn check_of_all(checks: &[Check]) -> Check {
 /// The actions of a file of the list (a right click).
 fn file_menu(change: &Change) -> Vec<MenuItem> {
     let untracked = change.kind == Kind::Untracked;
+    let item = |label: &str, action: &str, icon: &str| {
+        MenuItem::new(t!(label).to_string(), action).icon(icon)
+    };
     let mut menu = vec![
-        MenuItem::new(t!("git.open_file").to_string(), "file:open"),
-        MenuItem::new(t!("git.file_history").to_string(), "file:history").enabled(!untracked),
-        MenuItem::new(t!("git.file_commit").to_string(), "file:commit_only"),
+        item("git.open_file", "file:open", "file"),
+        item("git.file_history", "file:history", "history").enabled(!untracked),
+        MenuItem::separator(),
+        item(
+            "git.file_commit",
+            "file:commit_only",
+            "git-commit-horizontal",
+        ),
     ];
     if untracked {
-        menu.push(MenuItem::new(
-            t!("git.ignore_file").to_string(),
-            "file:ignore",
-        ));
-        menu.push(MenuItem::new(
-            t!("git.delete").to_string(),
-            "confirm:file:delete",
-        ));
+        menu.push(item("git.ignore_file", "file:ignore", "eye-off"));
+        menu.push(MenuItem::separator());
+        menu.push(item("git.delete", "confirm:file:delete", "trash-2").danger());
     } else {
-        menu.push(MenuItem::new(
-            t!("git.stash_file").to_string(),
-            "file:stash",
-        ));
-        menu.push(MenuItem::new(
-            t!("git.rollback").to_string(),
-            "confirm:file:rollback",
-        ));
+        menu.push(item("git.stash_file", "file:stash", "archive"));
+        menu.push(MenuItem::separator());
+        menu.push(item("git.rollback", "confirm:file:rollback", "undo-2").danger());
     }
     menu
 }
@@ -641,22 +645,89 @@ fn plan_rows(g: &Git, plan: &[crate::git::history::PlanItem]) -> Vec<CommitRow> 
 
 /// The actions of a commit of the history (a right click).
 fn commit_menu() -> Vec<MenuItem> {
+    let item = |label: &str, action: &str, icon: &str| {
+        MenuItem::new(t!(label).to_string(), action).icon(icon)
+    };
     vec![
-        MenuItem::new(t!("git.copy_hash").to_string(), "log:copy"),
-        MenuItem::new(t!("git.diff_tree").to_string(), "log:diff_tree"),
-        MenuItem::new(t!("git.checkout").to_string(), "log:checkout"),
-        MenuItem::new(t!("git.log_branch_here").to_string(), "log:branch"),
-        MenuItem::new(t!("git.log_tag_here").to_string(), "log:tag"),
-        MenuItem::new(t!("git.cherry_pick").to_string(), "confirm:log:cherry_pick"),
-        MenuItem::new(t!("git.revert").to_string(), "confirm:log:revert"),
-        MenuItem::new(t!("git.reword").to_string(), "log:reword"),
-        MenuItem::new(t!("git.fixup").to_string(), "log:fixup"),
-        MenuItem::new(t!("git.squash_into").to_string(), "log:squash_into"),
-        MenuItem::new(t!("git.reset").to_string(), "log:reset"),
-        MenuItem::new(t!("git.log_rebase_from").to_string(), "log:rebase_from"),
-        MenuItem::new(t!("git.patch_copy").to_string(), "log:patch"),
-        MenuItem::new(t!("git.drop").to_string(), "confirm:log:drop"),
+        item("git.copy_hash", "log:copy", "copy"),
+        item("git.diff_tree", "log:diff_tree", "git-compare"),
+        item("git.patch_copy", "log:patch", "file-diff"),
+        MenuItem::separator(),
+        item("git.checkout", "log:checkout", "log-in"),
+        item("git.log_branch_here", "log:branch", "git-fork"),
+        item("git.log_tag_here", "log:tag", "tag"),
+        MenuItem::separator(),
+        item("git.cherry_pick", "confirm:log:cherry_pick", "cherry"),
+        item("git.revert", "confirm:log:revert", "undo-2"),
+        item("git.reword", "log:reword", "pencil"),
+        item("git.fixup", "log:fixup", "git-commit-horizontal"),
+        item("git.squash_into", "log:squash_into", "git-merge"),
+        MenuItem::separator(),
+        item("git.reset", "log:reset", "rotate-ccw"),
+        item("git.log_rebase_from", "log:rebase_from", "list-ordered"),
+        MenuItem::separator(),
+        item("git.drop", "confirm:log:drop", "trash-2").danger(),
     ]
+}
+
+/// The actions of a stash (a right click).
+fn stash_menu() -> Vec<MenuItem> {
+    let item = |label: &str, action: &str, icon: &str| {
+        MenuItem::new(t!(label).to_string(), action).icon(icon)
+    };
+    vec![
+        item("git.stash_apply", "stash:apply", "rotate-ccw"),
+        item("git.stash_pop", "stash:pop", "download"),
+        item("git.stash_branch_short", "stash:branch_ask", "git-fork"),
+        MenuItem::separator(),
+        item("git.stash_drop", "confirm:stash:drop", "trash-2").danger(),
+    ]
+}
+
+/// The actions of a branch or a tag of the list (a right click).
+fn ref_menu(kind: &str, current: bool) -> Vec<MenuItem> {
+    let item = |label: &str, action: &str, icon: &str| {
+        MenuItem::new(t!(label).to_string(), action).icon(icon)
+    };
+    let mut menu = vec![
+        item("git.branch_checkout", "ref:checkout", "log-in").enabled(!current),
+        item("git.tab_log", "ref:log", "history"),
+        item("git.compare_local", "ref:compare", "git-compare"),
+        MenuItem::separator(),
+    ];
+    match kind {
+        "t" => menu.push(item("git.push_tag", "ref:push_tag", "upload")),
+        _ => {
+            menu.push(item("git.branch_merge_short", "ref:merge", "git-merge").enabled(!current));
+            menu.push(
+                item("git.branch_rebase_short", "ref:rebase", "git-pull-request").enabled(!current),
+            );
+            menu.push(item("git.pull", "ref:pull", "download"));
+            if kind == "b" {
+                menu.push(item("git.push", "ref:push", "upload"));
+                menu.push(item("git.rename", "ref:rename", "pencil"));
+            } else {
+                menu.push(item("git.fetch", "ref:fetch", "cloud-download"));
+            }
+            menu.push(item("git.new_branch_here", "ref:create", "git-fork"));
+        }
+    }
+    menu.push(item("git.log_tag_here", "ref:tag", "tag"));
+    menu.push(MenuItem::separator());
+    menu.push(
+        item(
+            if kind == "t" {
+                "git.delete"
+            } else {
+                "git.branch_delete"
+            },
+            "confirm:ref:delete",
+            "trash-2",
+        )
+        .danger()
+        .enabled(!current),
+    );
+    menu
 }
 
 fn log_view(g: &Git) -> Node {
@@ -828,6 +899,7 @@ fn branches_view(g: &Git) -> Node {
         let id = format!("{prefix}:{}", b.name);
         let mut it = tree_item(id.clone(), b.name.clone())
             .icon("\u{e725}")
+            .menu(ref_menu(prefix, b.current))
             .selected(g.reference.as_deref() == Some(id.as_str()));
         let mut counts = String::new();
         if b.ahead > 0 {
@@ -867,6 +939,7 @@ fn branches_view(g: &Git) -> Node {
             let id = format!("t:{t}");
             tree_item(id.clone(), t.clone())
                 .icon("\u{f02b}")
+                .menu(ref_menu("t", false))
                 .selected(g.reference.as_deref() == Some(id.as_str()))
         })
         .collect();
@@ -1257,6 +1330,7 @@ fn stash_view(g: &Git) -> Node {
                 item(s.index.to_string(), s.message.clone())
                     .detail(format!("{} · {}", s.branch, state::format_date(s.time)))
                     .badge(s.index.to_string(), Tone::Quiet)
+                    .menu(stash_menu())
             }),
         );
         if let Some(i) = g.stash {

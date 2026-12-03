@@ -683,8 +683,16 @@ fn take_row_of_menu(ctx: &Ctx, action: &str, event: &UiEvent) {
     };
     let file = action.starts_with("file:") || action.starts_with("confirm:file:");
     let commit = action.starts_with("log:") || action.starts_with("confirm:log:");
+    let stash = action.starts_with("stash:") || action.starts_with("confirm:stash:");
+    let reference = action.starts_with("ref:") || action.starts_with("confirm:ref:");
     ctx.with(|g| {
-        if file {
+        if stash {
+            if let Ok(i) = id.parse::<usize>() {
+                g.stash = Some(i);
+            }
+        } else if reference {
+            g.reference = Some(id.to_string());
+        } else if file {
             let path = id.strip_prefix("f:").unwrap_or(id).to_string();
             let staged = g.change(false, &path).is_none() && g.change(true, &path).is_some();
             g.picked = Some((staged, path));

@@ -77,6 +77,24 @@ impl Tool {
         }
     }
 
+    /// Its picto in the menu "More".
+    pub fn icon(self) -> &'static str {
+        match self {
+            Tool::File => "file",
+            Tool::Push => "upload",
+            Tool::Remotes => "cloud",
+            Tool::Patch => "file-diff",
+            Tool::Merge => "git-merge",
+            Tool::Rebase => "git-pull-request",
+            Tool::Clean => "trash-2",
+            Tool::Trees => "layers",
+            Tool::Bisect => "search",
+            Tool::Identity => "user",
+            Tool::Clone => "download",
+            Tool::Repos => "folder-git-2",
+        }
+    }
+
     pub fn from_id(id: &str) -> Option<Tool> {
         Tool::ALL.into_iter().find(|t| t.id() == id)
     }

@@ -503,6 +503,8 @@ impl Ctx {
                 g.panel_diff = None;
                 return Some(false);
             }
+            // The file shown is no longer changed: the list goes on from
+            // where it was.
             d.index = files
                 .iter()
                 .position(|(_, c)| c.path == change.path)
@@ -511,8 +513,11 @@ impl Ctx {
             d.files = files;
             Some(true)
         });
-        if working == Some(true) {
-            self.send_panel_diff().await;
+        match working {
+            Some(true) => self.send_panel_diff().await,
+            // No change left: the diff went.
+            Some(false) => self.render(),
+            None => {}
         }
     }
 
