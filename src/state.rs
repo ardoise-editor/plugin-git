@@ -14,7 +14,7 @@ use crate::git::{Change, DiffOptions, MergeMode, PullMode, Source, Status};
 /// How many commits the log shows at first, and more each time.
 pub const PAGE: usize = 200;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
     #[default]
     Commit,
@@ -397,7 +397,8 @@ pub struct Git {
 
     // The panel's own diff, the folders folded in the list of changes, the
     // dialog of the tools, the form of a new stash.
-    pub panel_diff: Option<PanelDiff>,
+    /// The diff each view shows in the panel (Changes, Log, Branches, Stash).
+    pub panel_diffs: std::collections::HashMap<Tab, PanelDiff>,
     pub collapsed: std::collections::HashSet<String>,
     pub tools_open: bool,
     pub stash_form: bool,
@@ -441,6 +442,19 @@ impl Git {
             worktree_new: true,
             ..Git::default()
         }
+    }
+
+    /// The view shown, as its diff is filed (the tools are the changes').
+    pub fn view(&self) -> Tab {
+        match self.tab {
+            Tab::Tools => Tab::Commit,
+            tab => tab,
+        }
+    }
+
+    /// The diff of the view shown.
+    pub fn panel_diff(&self) -> Option<&PanelDiff> {
+        self.panel_diffs.get(&self.view())
     }
 
     /// The commit shown in the Log tab.

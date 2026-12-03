@@ -290,7 +290,7 @@ fn file_menu(change: &Change) -> Vec<MenuItem> {
 fn files_tree(g: &Git, status: &crate::git::Status) -> Node {
     let files = changes_of(status);
     let shown = g
-        .panel_diff
+        .panel_diff()
         .as_ref()
         .and_then(|d| d.current())
         .map(|(_, c)| c.path.clone());
@@ -492,7 +492,7 @@ fn changes_view(g: &Git) -> Node {
 
 /// The diff of the panel: what is shown of the list it walks, or a hint.
 fn diff_part(g: &Git) -> Node {
-    let Some(d) = &g.panel_diff else {
+    let Some(d) = g.panel_diff() else {
         return column([text(t!("git.pick_a_file").to_string()).style(TextStyle::Muted)]);
     };
     let Some((source, _)) = d.current() else {
@@ -1293,7 +1293,7 @@ fn branch_card(g: &Git, current: &str) -> Node {
                     .badge(c.kind.letter(), tone_of(c.kind))
             }),
         );
-        if let Some((_, c)) = g.panel_diff.as_ref().and_then(|d| d.current()) {
+        if let Some((_, c)) = g.panel_diff().and_then(|d| d.current()) {
             files = files.selected(c.path.clone());
         }
         parts.push(
@@ -1437,7 +1437,7 @@ fn stash_view(g: &Git) -> Node {
                         .badge(c.kind.letter(), tone_of(c.kind))
                 }),
             );
-            if let Some((_, c)) = g.panel_diff.as_ref().and_then(|d| d.current()) {
+            if let Some((_, c)) = g.panel_diff().and_then(|d| d.current()) {
                 files = files.selected(c.path.clone());
             }
             top.push(split(scroll(files), diff_part(g), 0.3).resizable("stash-files"));

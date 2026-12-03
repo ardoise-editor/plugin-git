@@ -323,7 +323,7 @@ impl Ctx {
         });
         if !files.is_empty() {
             self.with(|g| g.commit_file = files.first().map(|(_, c)| c.path.clone()));
-            self.show_in_panel(files, 0).await;
+            self.show_in_panel(Tab::Log, files, 0).await;
             return;
         }
         self.render();
@@ -438,35 +438,42 @@ impl Ctx {
             still
         });
         if still && !shown.is_empty() {
-            self.show_in_panel(shown, 0).await;
+            self.show_in_panel(Tab::Branches, shown, 0).await;
         } else {
             self.render();
         }
     }
 
-    /// Shows the diff of one of `files` in the panel itself, the others a
-    /// click of its arrows away.
-    pub async fn show_in_panel(&self, files: Vec<(Source, Change)>, index: usize) {
+    /// Shows, in the diff of the view `tab`, one of `files`; the others are
+    /// a click of its arrows away.
+    pub async fn show_in_panel(&self, tab: Tab, files: Vec<(Source, Change)>, index: usize) {
         self.with(|g| {
-            let options = g.panel_diff.as_ref().map(|d| d.options).unwrap_or_default();
-            g.panel_diff = Some(state::PanelDiff {
-                index: index.min(files.len().saturating_sub(1)),
-                files,
-                options,
-                patch: String::new(),
-                label: String::new(),
-            });
+            let options = g
+                .panel_diffs
+                .get(&tab)
+                .map(|d| d.options)
+                .unwrap_or_default();
+            g.panel_diffs.insert(
+                tab,
+                state::PanelDiff {
+                    index: index.min(files.len().saturating_sub(1)),
+                    files,
+                    options,
+                    patch: String::new(),
+                    label: String::new(),
+                },
+            );
         });
-        self.send_panel_diff().await;
+        self.send_panel_diff(tab).await;
     }
 
-    /// Reads the patch of the file the panel's diff is on.
-    pub async fn send_panel_diff(&self) {
+    /// Reads the patch of the file the diff of the view `tab` is on.
+    pub async fn send_panel_diff(&self, tab: Tab) {
         let Some(repo) = self.repo() else {
             return;
         };
         let Some((source, change, options)) = self.with(|g| {
-            let d = g.panel_diff.as_ref()?;
+            let d = g.panel_diffs.get(&tab)?;
             let (source, change) = d.current()?.clone();
             Some((source, change, d.options))
         }) else {
@@ -483,7 +490,7 @@ impl Ctx {
         .await
         .unwrap_or_default();
         self.with(|g| {
-            if let Some(d) = &mut g.panel_diff {
+            if let Some(d) = g.panel_diffs.get_mut(&tab) {
                 if d.current()
                     .is_some_and(|(s, c)| *s == source && c.path == change.path)
                 {
@@ -500,7 +507,7 @@ impl Ctx {
     pub async fn follow_panel_diff(&self) {
         let working = self.with(|g| {
             let status = g.status.clone()?;
-            let d = g.panel_diff.as_mut()?;
+            let d = g.panel_diffs.get_mut(&Tab::Commit)?;
             let (source, change) = d.current()?.clone();
             if !matches!(
                 source,
@@ -510,7 +517,7 @@ impl Ctx {
             }
             let files = view::changes_of(&status);
             if files.is_empty() {
-                g.panel_diff = None;
+                g.panel_diffs.remove(&Tab::Commit);
                 return Some(false);
             }
             // The file shown is no longer changed: the list goes on from
@@ -524,7 +531,7 @@ impl Ctx {
             Some(true)
         });
         match working {
-            Some(true) => self.send_panel_diff().await,
+            Some(true) => self.send_panel_diff(Tab::Commit).await,
             // No change left: the diff went.
             Some(false) => self.render(),
             None => {}

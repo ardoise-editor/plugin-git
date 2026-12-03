@@ -423,7 +423,7 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
         }
         "pdiff:nav" => {
             ctx.with(|g| {
-                if let Some(d) = &mut g.panel_diff {
+                if let Some(d) = g.panel_diffs.get_mut(&g.view()) {
                     if text == "prev" {
                         d.index = d.index.saturating_sub(1);
                     } else if d.index + 1 < d.files.len() {
@@ -432,19 +432,19 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
                 }
                 if g.tab == Tab::Log {
                     g.commit_file = g
-                        .panel_diff
-                        .as_ref()
+                        .panel_diff()
                         .and_then(|d| d.current())
                         .map(|(_, c)| c.path.clone());
                 }
             });
             let ctx = ctx.clone();
-            p.spawn(async move { ctx.send_panel_diff().await });
+            let tab = ctx.with(|g| g.view());
+            p.spawn(async move { ctx.send_panel_diff(tab).await });
         }
         "pdiff:opts" => {
             let value = event.value.clone().unwrap_or_default();
             ctx.with(|g| {
-                if let Some(d) = &mut g.panel_diff {
+                if let Some(d) = g.panel_diffs.get_mut(&g.view()) {
                     if let Some(b) = value.get("ignore_blanks").and_then(|v| v.as_bool()) {
                         d.options.ignore_blanks = b;
                     }
@@ -454,7 +454,8 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
                 }
             });
             let ctx = ctx.clone();
-            p.spawn(async move { ctx.send_panel_diff().await });
+            let tab = ctx.with(|g| g.view());
+            p.spawn(async move { ctx.send_panel_diff(tab).await });
         }
         "pdiff:stage" => {
             let value = event.value.clone().unwrap_or_default();
@@ -483,7 +484,7 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
                 return true;
             };
             let Some((source, change, options)) = ctx.with(|g| {
-                let d = g.panel_diff.as_ref()?;
+                let d = g.panel_diff()?;
                 let (s, c) = d.current()?.clone();
                 Some((s, c, d.options))
             }) else {
@@ -598,7 +599,7 @@ fn show_change_in_panel(p: &GitPlugin, ctx: &Ctx, path: &str) {
     };
     ctx.render();
     let ctx = ctx.clone();
-    p.spawn(async move { ctx.show_in_panel(files, index).await });
+    p.spawn(async move { ctx.show_in_panel(Tab::Commit, files, index).await });
 }
 
 /// A box of the list of changes: the file (or all those of the folder, or
@@ -977,7 +978,7 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                     });
                     ctx.render();
                     if !shown.is_empty() {
-                        ctx.show_in_panel(shown, 0).await;
+                        ctx.show_in_panel(Tab::Stash, shown, 0).await;
                     }
                 });
             }
@@ -992,7 +993,7 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 .map(|c| (Source::Stash(index), c))
                 .collect();
             let ctx = ctx.clone();
-            p.spawn(async move { ctx.show_in_panel(files, start).await });
+            p.spawn(async move { ctx.show_in_panel(Tab::Stash, files, start).await });
         }
         "stash_message" => ctx.with(|g| g.stash_message = text),
         "stash_branch" => ctx.with(|g| g.stash_branch = text),
@@ -1127,7 +1128,7 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 .map(|c| (Source::Commit(commit.sha.clone()), c))
                 .collect();
             let ctx = ctx.clone();
-            p.spawn(async move { ctx.show_in_panel(files, start).await });
+            p.spawn(async move { ctx.show_in_panel(Tab::Log, files, start).await });
         }
         "show_filters" => {
             ctx.with(|g| g.show_filters = !g.show_filters);
@@ -1288,7 +1289,7 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                         g.branch_rows.clear();
                         g.branch_files.clear();
                         g.branch_pick = None;
-                        g.panel_diff = None;
+                        g.panel_diffs.remove(&Tab::Branches);
                     });
                     ctx.render();
                     let ctx = ctx.clone();
@@ -1469,7 +1470,7 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 .map(|c| (Source::Commit(sha.clone()), c))
                 .collect();
             let ctx = ctx.clone();
-            p.spawn(async move { ctx.show_in_panel(files, start).await });
+            p.spawn(async move { ctx.show_in_panel(Tab::Branches, files, start).await });
         }
         "branch_filter" => {
             ctx.with(|g| g.branch_filter = text);

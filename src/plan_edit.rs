@@ -134,6 +134,29 @@ mod tests {
     }
 
     #[test]
+    fn each_view_keeps_its_own_diff() {
+        use crate::state::{PanelDiff, Tab};
+        let mut g = crate::state::Git::new();
+        g.panel_diffs.insert(
+            Tab::Branches,
+            PanelDiff {
+                files: Vec::new(),
+                index: 0,
+                options: Default::default(),
+                patch: "branch".into(),
+                label: String::new(),
+            },
+        );
+        g.tab = Tab::Branches;
+        assert_eq!(g.panel_diff().map(|d| d.patch.as_str()), Some("branch"));
+        // Changes and Log do not show the diff picked in Branches.
+        g.tab = Tab::Commit;
+        assert!(g.panel_diff().is_none());
+        g.tab = Tab::Log;
+        assert!(g.panel_diff().is_none());
+    }
+
+    #[test]
     fn the_history_of_the_branch_in_front_shows_the_plan_and_its_buttons() {
         use crate::git::graph::Commit;
         let mut g = crate::state::Git::new();
