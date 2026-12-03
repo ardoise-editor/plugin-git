@@ -945,13 +945,15 @@ fn log_view(g: &Git) -> Node {
             t!("git.search_placeholder").to_string(),
         )
         .icon("search")
+        .width(220.0)
         .on_submit("search_run"),
-        select("log_rev", revs, Some(shown)),
+        select("log_rev", revs, Some(shown)).width(170.0),
         select(
             "log_author",
             std::iter::once(any_author).chain(authors),
             Some(author_shown),
-        ),
+        )
+        .width(140.0),
         Node::Fill,
         button(t!("git.filters").to_string(), "show_filters")
             .icon("funnel")
