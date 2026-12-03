@@ -155,17 +155,18 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                     g.repo = Some(root);
                     other
                 });
-                if other {
-                    ctx.refresh().await;
-                } else {
-                    ctx.render();
-                }
+                // The dialog first: the editor drops what is drawn for a
+                // dialog that is not open yet, and it would stay "loading".
                 let _ = host.open_dialog_with(
                     crate::TOOLS,
                     Tool::File.label(),
                     "sliders-horizontal",
                     "",
                 );
+                ctx.render();
+                if other {
+                    ctx.refresh().await;
+                }
             });
         }
         "git.file_history_selection" => {
