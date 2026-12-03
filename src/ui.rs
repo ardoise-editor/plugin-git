@@ -26,6 +26,7 @@ pub const MERGE_MODES: [(&str, Label); 4] = [
 
 pub fn search_modes() -> Vec<(SearchMode, String)> {
     vec![
+        (SearchMode::Any, t!("git.search_any").to_string()),
         (SearchMode::Message, t!("git.search_message").to_string()),
         (SearchMode::Author, t!("git.search_author").to_string()),
         (SearchMode::Content, t!("git.search_content").to_string()),
@@ -121,6 +122,22 @@ pub(crate) fn no_repository(g: &Git) -> Node {
 pub(crate) fn filters_part(g: &Git) -> Node {
     let mut parts = Vec::new();
     let f = &g.filter;
+    // What the search looks at: everything (message, author, hash) or one.
+    let modes = search_modes();
+    parts.push(
+        row([
+            text(t!("git.search_in").to_string()).style(TextStyle::Muted),
+            select(
+                "search_mode",
+                modes.iter().map(|(_, l)| l.clone()),
+                modes
+                    .iter()
+                    .find(|(m, _)| *m == g.search_mode)
+                    .map(|(_, l)| l.clone()),
+            ),
+        ])
+        .spacing(6.0),
+    );
     parts.push(
         row([
             input(

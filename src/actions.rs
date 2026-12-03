@@ -359,6 +359,119 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
         self::event(p, ctx, host, &inner);
         return true;
     }
+    // ── The files of Changes: the filter, flat or by folder, all folded ──
+    match action {
+        "files:filter" => {
+            ctx.with(|g| {
+                g.files_filter = match g.files_filter {
+                    Some(_) => None,
+                    None => Some(String::new()),
+                }
+            });
+            ctx.render();
+            return true;
+        }
+        "files_filter" => {
+            ctx.with(|g| g.files_filter = Some(text));
+            ctx.render();
+            return true;
+        }
+        "files:group" => {
+            ctx.with(|g| g.files_flat = !g.files_flat);
+            ctx.render();
+            return true;
+        }
+        "files:fold" => {
+            ctx.with(|g| {
+                // Any folder open: all folded; else all open again.
+                let folders: Vec<String> = g
+                    .status
+                    .as_ref()
+                    .map(|s| {
+                        crate::view::changes_of(s)
+                            .iter()
+                            .filter_map(|(_, c)| {
+                                c.path.rsplit_once('/').map(|(d, _)| d.to_string())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if folders.iter().any(|d| !g.collapsed.contains(d)) {
+                    g.collapsed.extend(folders);
+                } else {
+                    g.collapsed.clear();
+                }
+            });
+            ctx.render();
+            return true;
+        }
+        "settings:open" => {
+            host.show_panel("settings");
+            return true;
+        }
+        _ => {}
+    }
+    if let Some(kind) = action.strip_prefix("template:") {
+        if kind == "repo" {
+            // The repository's own template (`commit.template`), as git reads it.
+            let ctx = ctx.clone();
+            p.spawn(async move {
+                let Some(repo) = ctx.repo() else {
+                    return;
+                };
+                let path =
+                    crate::git::run(&repo, &["config", "--path", "--get", "commit.template"])
+                        .await
+                        .unwrap_or_default();
+                let path = path.trim();
+                let found = if path.is_empty() {
+                    None
+                } else {
+                    let file = std::path::Path::new(path);
+                    let file = if file.is_absolute() {
+                        file.to_path_buf()
+                    } else {
+                        repo.join(file)
+                    };
+                    tokio::fs::read_to_string(file).await.ok()
+                };
+                ctx.with(|g| match found {
+                    Some(text) => g.message = text,
+                    None => g.notice = Some((t!("git.template_none").to_string(), false)),
+                });
+                ctx.render();
+            });
+        } else {
+            // `kind: ` before the message, in place of the kind it had.
+            let kind = kind.to_string();
+            ctx.with(|g| {
+                let rest = match g.message.split_once(':') {
+                    Some((head, rest))
+                        if crate::view::TEMPLATE_KINDS
+                            .iter()
+                            .any(|k| head.trim_end_matches('!').split('(').next() == Some(*k)) =>
+                    {
+                        rest.trim_start().to_string()
+                    }
+                    _ => g.message.clone(),
+                };
+                g.message = format!("{kind}: {rest}");
+            });
+            ctx.render();
+        }
+        return true;
+    }
+    // A tag of a commit, deleted from its menu (as from Branches: asked first).
+    if let Some(tag) = action.strip_prefix("log:tag_delete:") {
+        ctx.with(|g| g.reference = Some(format!("t:{tag}")));
+        let inner = UiEvent {
+            panel: event.panel.clone(),
+            action: "confirm:ref:delete".into(),
+            value: None,
+        };
+        self::event(p, ctx, host, &inner);
+        return true;
+    }
     if let Some(id) = action.strip_prefix("tools:") {
         let Some(tool) = crate::state::Tool::from_id(id) else {
             return true;
@@ -422,6 +535,18 @@ fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEv
             }
         }
         "pdiff:nav" => {
+            // The file of the diff, opened in the editor.
+            if text == "open" {
+                let path = ctx.with(|g| {
+                    g.panel_diff()
+                        .and_then(|d| d.current())
+                        .map(|(_, c)| c.path.clone())
+                });
+                if let (Some(repo), Some(path)) = (ctx.repo(), path) {
+                    let _ = host.open_file(repo.join(path), None);
+                }
+                return true;
+            }
             ctx.with(|g| {
                 if let Some(d) = g.panel_diffs.get_mut(&g.view()) {
                     if text == "prev" {
@@ -1072,6 +1197,21 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                     g.search_mode = mode;
                 }
             });
+            refresh(p, ctx);
+        }
+        "log_author" => {
+            ctx.with(|g| {
+                g.filter.author = if text == t!("git.author_any") {
+                    String::new()
+                } else {
+                    text
+                };
+                g.limit = crate::state::PAGE;
+            });
+            refresh(p, ctx);
+        }
+        "log:order" => {
+            ctx.with(|g| g.filter.date_order = !g.filter.date_order);
             refresh(p, ctx);
         }
         "log_rev" => {

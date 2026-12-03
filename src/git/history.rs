@@ -28,8 +28,11 @@ pub async fn log(
 /// What the commit search looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SearchMode {
-    /// The words of the message.
+    /// The message, the author or the hash, among the commits listed (git
+    /// cannot ask for one or the other).
     #[default]
+    Any,
+    /// The words of the message.
     Message,
     Author,
     /// Text that a commit added or removed (`git log -S`).
@@ -41,7 +44,8 @@ pub enum SearchMode {
 }
 
 impl SearchMode {
-    pub const ALL: [SearchMode; 5] = [
+    pub const ALL: [SearchMode; 6] = [
+        SearchMode::Any,
         SearchMode::Message,
         SearchMode::Author,
         SearchMode::Content,
@@ -61,6 +65,8 @@ pub struct LogFilter {
     pub path: String,
     pub first_parent: bool,
     pub no_merges: bool,
+    /// By date rather than in topological order (each branch kept together).
+    pub date_order: bool,
     /// The history of some lines of a file: `(file, first, last)`, from 1.
     pub lines: Option<(String, usize, usize)>,
 }
@@ -101,6 +107,17 @@ impl LogFilter {
         }
         args
     }
+}
+
+/// Whether a commit has `text` in its message, its author or its hash (the
+/// search "Any", case aside).
+pub fn matches_any(commit: &super::graph::Commit, text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    text.is_empty()
+        || commit.subject.to_lowercase().contains(&text)
+        || commit.author.to_lowercase().contains(&text)
+        || commit.email.to_lowercase().contains(&text)
+        || commit.sha.starts_with(&text)
 }
 
 /// What stands in the place of a revision to list the reflog: where HEAD
@@ -193,6 +210,9 @@ pub async fn log_filtered(
         &max,
         "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%D%x1e",
     ];
+    if filter.date_order && !reflog {
+        args[1] = "--date-order";
+    }
     if path.is_some() {
         args.push("--follow");
     }
@@ -201,6 +221,8 @@ pub async fn log_filtered(
     if let Some((mode, text)) = search.filter(|(_, t)| !t.trim().is_empty()) {
         let text = text.trim();
         match mode {
+            // Read here once listed: see `matches_any`.
+            SearchMode::Any => {}
             SearchMode::Message => {
                 found = format!("--grep={text}");
                 args.extend([found.as_str(), "-i", "--fixed-strings"]);
@@ -690,6 +712,7 @@ impl std::fmt::Display for PlanAction {
 impl std::fmt::Display for SearchMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&match self {
+            SearchMode::Any => t!("git.search_any"),
             SearchMode::Message => t!("git.search_message"),
             SearchMode::Author => t!("git.search_author"),
             SearchMode::Content => t!("git.search_content"),

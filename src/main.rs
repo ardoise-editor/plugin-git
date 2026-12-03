@@ -153,10 +153,14 @@ impl Ctx {
         let stashes = history::stashes(&repo).await.unwrap_or_default();
         let search_ref = search.as_ref().map(|(m, s)| (*m, s.as_str()));
         let filter = self.with(|g| g.filter.clone());
-        let commits =
+        let mut commits =
             history::log_filtered(&repo, &rev, limit, path.as_deref(), search_ref, &filter)
                 .await
                 .unwrap_or_default();
+        // The search "Any" reads what is listed.
+        if let Some((history::SearchMode::Any, text)) = &search {
+            commits.retain(|c| history::matches_any(c, text));
+        }
         let in_head = history::head_commits(&repo, limit.max(1))
             .await
             .unwrap_or_default();

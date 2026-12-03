@@ -406,6 +406,10 @@ pub struct Git {
     /// The diff each view shows in the panel (Changes, Log, Branches, Stash).
     pub panel_diffs: std::collections::HashMap<Tab, PanelDiff>,
     pub collapsed: std::collections::HashSet<String>,
+    /// The files listed flat, each with its folder, not under its folders.
+    pub files_flat: bool,
+    /// The files shown are those whose path has this (the filter open).
+    pub files_filter: Option<String>,
     pub tools_open: bool,
     pub stash_form: bool,
     /// The history of the branch picked in Branches: its commits, their
@@ -543,6 +547,52 @@ pub fn format_date(epoch: i64) -> String {
     format(epoch, &t!("git.date_format"))
 }
 
+/// How long ago, as the design says it: `il y a 2 h`, `hier`, `2 déc.`
+/// (the year too when it is not this one).
+pub fn relative_date(epoch: i64) -> String {
+    relative_to(epoch, chrono::Local::now().timestamp())
+}
+
+fn relative_to(epoch: i64, now: i64) -> String {
+    use chrono::{Datelike, TimeZone};
+    let ago = now - epoch;
+    if (0..60).contains(&ago) {
+        return t!("git.ago_now").to_string();
+    }
+    if (0..3600).contains(&ago) {
+        return t!("git.ago_minutes", n = ago / 60).to_string();
+    }
+    let (Some(then), Some(today)) = (
+        chrono::Local.timestamp_opt(epoch, 0).single(),
+        chrono::Local.timestamp_opt(now, 0).single(),
+    ) else {
+        return String::new();
+    };
+    let days = today
+        .date_naive()
+        .signed_duration_since(then.date_naive())
+        .num_days();
+    match days {
+        0 if ago >= 0 => t!("git.ago_hours", n = ago / 3600).to_string(),
+        1 => t!("git.yesterday").to_string(),
+        _ => {
+            let key = format!("git.month_{}", then.month());
+            let month = t!(key.as_str()).to_string();
+            if then.year() == today.year() {
+                t!("git.day_month", day = then.day(), month = month.as_str()).to_string()
+            } else {
+                t!(
+                    "git.day_month_year",
+                    day = then.day(),
+                    month = month.as_str(),
+                    year = then.year()
+                )
+                .to_string()
+            }
+        }
+    }
+}
+
 /// `2026-09-03 14:05`
 pub fn format_time(epoch: i64) -> String {
     format(epoch, &t!("git.datetime_format"))
@@ -560,6 +610,33 @@ fn format(epoch: i64, pattern: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_says_how_long_ago_as_the_design() {
+        use chrono::TimeZone;
+        rust_i18n::set_locale("fr");
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 3, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        assert_eq!(relative_to(now - 30, now), "à l'instant");
+        assert_eq!(relative_to(now - 5 * 60, now), "il y a 5 min");
+        assert_eq!(relative_to(now - 2 * 3600, now), "il y a 2 h");
+        assert_eq!(relative_to(now - 20 * 3600, now), "hier");
+        let earlier = chrono::Local
+            .with_ymd_and_hms(2026, 11, 26, 9, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(relative_to(earlier.timestamp(), now), "26 nov.");
+        let last_year = chrono::Local
+            .with_ymd_and_hms(2025, 2, 1, 9, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(relative_to(last_year.timestamp(), now), "1 févr. 2025");
+        rust_i18n::set_locale("en");
+        assert_eq!(relative_to(now - 2 * 3600, now), "2 h ago");
+    }
 
     #[test]
     fn the_settings_say_how_to_pull_and_merge() {
