@@ -399,5 +399,14 @@
   "git.rebase_validate": "Valider le rebase",
   "git.rebased_push": "%{name} réécrite : faites un push forcé pour que le dépôt distant l'ait.",
   "git.force_push_hint": "Réécrite ici : le dépôt distant a encore les anciens commits.",
-  "git.rebase_until_merge": "Au-dessus de la dernière fusion, les commits peuvent être réorganisés : la fusion et ce qui est dessous restent tels quels."
+  "git.rebase_until_merge": "Au-dessus de la dernière fusion, les commits peuvent être réorganisés : la fusion et ce qui est dessous restent tels quels.",
+  "git.preview_toggle": "Afficher les commandes git avant de les lancer",
+  "git.preview_on": "Activé : chaque commande git qui modifie quelque chose est affichée et ne part qu'après votre accord. Cliquez pour désactiver.",
+  "git.preview_off": "Désactivé : cliquez pour que chaque commande git qui modifie quelque chose soit affichée d'abord et ne parte qu'après votre accord.",
+  "git.preview_question": "Lancer cette commande git ?",
+  "git.preview_run": "Exécuter",
+  "git.preview_refused": "Rien n'a été lancé : la commande a été refusée.",
+  "git.preview_todo": "Plan du rebase :",
+  "git.preview_input": "Donné à git :",
+  "git.stage_file": "Indexer"
 }

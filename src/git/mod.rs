@@ -142,6 +142,137 @@ pub async fn run_push(repo: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Commands shown before they run: none runs that changes anything unless
+/// the user has seen it and said yes.
+static PREVIEW: AtomicBool = AtomicBool::new(false);
+
+/// Who is asked: the command as text, yes or no (the editor's dialog).
+type Ask = Box<dyn Fn(String) -> bool + Send + Sync>;
+static ASK: std::sync::OnceLock<Ask> = std::sync::OnceLock::new();
+
+pub fn set_preview(on: bool) {
+    PREVIEW.store(on, Ordering::Relaxed);
+}
+
+pub fn preview() -> bool {
+    PREVIEW.load(Ordering::Relaxed)
+}
+
+/// Sets who is asked before a command runs (once, at start).
+pub fn set_asker(ask: impl Fn(String) -> bool + Send + Sync + 'static) {
+    let _ = ASK.set(Box::new(ask));
+}
+
+/// Whether `git args…` changes something (the repository, its files, a
+/// remote, the settings) rather than only reading.
+pub fn changes_something(args: &[&str]) -> bool {
+    let flag = |names: &[&str]| args.iter().any(|a| names.contains(a));
+    let positional = args.iter().skip(1).filter(|a| !a.starts_with('-')).count();
+    let Some(sub) = args.first() else {
+        return false;
+    };
+    match *sub {
+        "status" | "log" | "diff" | "show" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree"
+        | "ls-remote" | "cat-file" | "for-each-ref" | "merge-base" | "blame" | "check-ignore"
+        | "check-attr" | "describe" | "name-rev" | "shortlog" | "var" | "version" | "grep"
+        | "count-objects" | "diff-tree" | "diff-index" | "diff-files" | "cherry" | "range-diff"
+        | "format-patch" | "whatchanged" | "check-ref-format" | "help" | "merge-tree"
+        | "verify-commit" | "verify-tag" | "show-ref" | "show-branch" | "patch-id" => false,
+        "hash-object" => flag(&["-w"]),
+        "symbolic-ref" => flag(&["-d", "--delete"]) || positional >= 2,
+        "reflog" => matches!(args.get(1), Some(&("expire" | "delete"))),
+        "config" => {
+            !(flag(&[
+                "--get",
+                "--get-all",
+                "--get-regexp",
+                "--get-urlmatch",
+                "-l",
+                "--list",
+            ]) || positional == 1)
+        }
+        "branch" => {
+            flag(&[
+                "-d",
+                "-D",
+                "-m",
+                "-M",
+                "-c",
+                "-C",
+                "--delete",
+                "--move",
+                "--copy",
+                "-u",
+                "--set-upstream-to",
+                "--unset-upstream",
+                "-f",
+                "--force",
+                "--edit-description",
+            ]) || args.iter().any(|a| a.starts_with("--set-upstream-to="))
+                || (positional > 0
+                    && !flag(&[
+                        "--list",
+                        "-l",
+                        "--contains",
+                        "--merged",
+                        "--no-merged",
+                        "--points-at",
+                    ]))
+        }
+        "tag" => {
+            flag(&["-d", "--delete", "-a", "-s", "-m", "-f", "--force", "-F"])
+                || (positional > 0 && !flag(&["-l", "--list", "--contains", "--points-at"]))
+        }
+        "remote" => !matches!(args.get(1), None | Some(&("-v" | "get-url" | "show"))),
+        "stash" | "worktree" | "notes" | "submodule" | "bisect" => !matches!(
+            args.get(1),
+            Some(&("list" | "show" | "status" | "log" | "visualize" | "view"))
+        ),
+        "apply" => !flag(&["--check", "--stat", "--numstat", "--summary"]),
+        "update-index" => !args[1..]
+            .iter()
+            .all(|a| matches!(*a, "-q" | "--refresh" | "--really-refresh")),
+        _ => true,
+    }
+}
+
+/// The command as the user would type it, with what it is given.
+fn command_line(args: &[&str], input: Option<&str>, env: &[(&str, &str)]) -> String {
+    let quote = |a: &str| {
+        if !a.is_empty()
+            && a.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./:=@^~+,%".contains(c))
+        {
+            a.to_string()
+        } else {
+            format!("'{}'", a.replace('\'', "'\\''"))
+        }
+    };
+    let mut line = std::iter::once("git".to_string())
+        .chain(args.iter().map(|a| quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    // What an interactive rebase will do, and what a command reads.
+    let todo = env
+        .iter()
+        .find(|(k, _)| *k == "SE_TODO")
+        .and_then(|(_, path)| std::fs::read_to_string(path).ok());
+    for (title, text) in [
+        (t!("git.preview_todo"), todo),
+        (t!("git.preview_input"), input.map(str::to_string)),
+    ] {
+        if let Some(text) = text.filter(|t| !t.trim().is_empty()) {
+            let lines: Vec<&str> = text.lines().take(30).collect();
+            let more = text.lines().count() > lines.len();
+            line.push_str(&format!("\n\n{title}\n{}", lines.join("\n")));
+            if more {
+                line.push_str("\n…");
+            }
+        }
+    }
+    line
+}
+
 async fn run_timed(
     repo: &Path,
     args: &[&str],
@@ -149,6 +280,17 @@ async fn run_timed(
     env: &[(&str, &str)],
     timeout: std::time::Duration,
 ) -> Result<String, String> {
+    if preview() && changes_something(args) {
+        if let Some(ask) = ASK.get() {
+            let line = command_line(args, input, env);
+            let yes = tokio::task::spawn_blocking(move || ask(line))
+                .await
+                .unwrap_or(false);
+            if !yes {
+                return Err(t!("git.preview_refused").to_string());
+            }
+        }
+    }
     let mut child = command(repo, args, env, input.is_some())
         .spawn()
         .map_err(|e| format!("git: {e}"))?;
@@ -1565,6 +1707,64 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::git::diff::Tag;
+
+    #[test]
+    fn only_what_changes_something_is_shown_before_it_runs() {
+        for read in [
+            &["status", "--porcelain=v2"][..],
+            &["log", "--format=%H"],
+            &["diff", "--cached"],
+            &["branch", "--list", "--format=%(refname)"],
+            &["branch"],
+            &["tag", "-l"],
+            &["config", "--get", "user.name"],
+            &["config", "user.name"],
+            &["remote", "-v"],
+            &["stash", "list"],
+            &["worktree", "list"],
+            &["apply", "--check", "-"],
+        ] {
+            assert!(!changes_something(read), "{read:?} only reads");
+        }
+        for write in [
+            &["commit", "-m", "x"][..],
+            &["push", "origin", "main"],
+            &["fetch", "--prune"],
+            &["checkout", "main"],
+            &["rebase", "-i", "abc"],
+            &["branch", "-D", "topic"],
+            &["branch", "topic"],
+            &["tag", "v1"],
+            &["config", "user.name", "Me"],
+            &["remote", "add", "o", "url"],
+            &["stash", "push"],
+            &["apply", "--cached", "-"],
+            &["reset", "--hard"],
+        ] {
+            assert!(changes_something(write), "{write:?} changes something");
+        }
+    }
+
+    #[test]
+    fn a_command_is_shown_as_it_would_be_typed_with_what_it_reads() {
+        assert_eq!(
+            command_line(&["commit", "-m", "it's done"], None, &[]),
+            "git commit -m 'it'\\''s done'"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let todo = dir.path().join("todo");
+        std::fs::write(&todo, "pick abc one\nsquash def two\n").unwrap();
+        let shown = command_line(
+            &["rebase", "-i", "base"],
+            None,
+            &[("SE_TODO", todo.to_str().unwrap())],
+        );
+        assert!(shown.starts_with("git rebase -i base"));
+        assert!(
+            shown.contains("squash def two"),
+            "the plan is shown: {shown}"
+        );
+    }
 
     #[test]
     fn status_separates_the_index_from_the_working_tree() {

@@ -399,5 +399,14 @@
   "git.rebase_validate": "Apply the rebase",
   "git.rebased_push": "%{name} rebased: force push it so the remote has it.",
   "git.force_push_hint": "Rewritten here: the remote still has the old commits.",
-  "git.rebase_until_merge": "Above the last merge, the commits can be reordered: the merge and what is under it stay as they are."
+  "git.rebase_until_merge": "Above the last merge, the commits can be reordered: the merge and what is under it stay as they are.",
+  "git.preview_toggle": "Show the git commands before they run",
+  "git.preview_on": "On: every git command that changes something is shown and runs only once you approve it. Click to turn off.",
+  "git.preview_off": "Off: click so that every git command that changes something is shown first and runs only once you approve it.",
+  "git.preview_question": "Run this git command?",
+  "git.preview_run": "Run",
+  "git.preview_refused": "Not run: the command was refused.",
+  "git.preview_todo": "Rebase plan:",
+  "git.preview_input": "Given to git:",
+  "git.stage_file": "Stage"
 }

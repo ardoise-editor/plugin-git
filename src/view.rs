@@ -193,7 +193,20 @@ fn toolbar(g: &Git) -> Node {
         if ahead > 0 {
             push = push.count(format!("↑{ahead}"), Tone::Accent);
         }
+        let preview = g.settings.preview_commands;
         parts.extend([
+            button(t!("git.preview_toggle").to_string(), "preview:toggle")
+                .icon(if preview { "eye" } else { "eye-off" })
+                .button_style(ButtonStyle::Ghost)
+                .active(preview)
+                .tooltip(
+                    if preview {
+                        t!("git.preview_on")
+                    } else {
+                        t!("git.preview_off")
+                    }
+                    .to_string(),
+                ),
             icon(t!("git.refresh").to_string(), "refresh", "refresh-cw", free),
             icon(t!("git.fetch").to_string(), "fetch", "cloud-download", free),
             pull,
@@ -259,12 +272,21 @@ fn check_of_all(checks: &[Check]) -> Check {
 }
 
 /// The actions of a file of the list (a right click).
-fn file_menu(change: &Change) -> Vec<MenuItem> {
+fn file_menu(change: &Change, check: Check) -> Vec<MenuItem> {
     let untracked = change.kind == Kind::Untracked;
     let item = |label: &str, action: &str, icon: &str| {
         MenuItem::new(t!(label).to_string(), action).icon(icon)
     };
-    let mut menu = vec![
+    let mut menu = Vec::new();
+    // Into the index or out of it, as the box of the row does.
+    if check != Check::On {
+        menu.push(item("git.stage_file", "file:stage", "plus"));
+    }
+    if check != Check::Off {
+        menu.push(item("git.unstage", "file:unstage", "minus"));
+    }
+    menu.push(MenuItem::separator());
+    menu.extend([
         item("git.open_file", "file:open", "file"),
         item("git.file_history", "file:history", "history").enabled(!untracked),
         MenuItem::separator(),
@@ -273,7 +295,7 @@ fn file_menu(change: &Change) -> Vec<MenuItem> {
             "file:commit_only",
             "git-commit-horizontal",
         ),
-    ];
+    ]);
     if untracked {
         menu.push(item("git.ignore_file", "file:ignore", "eye-off"));
         menu.push(MenuItem::separator());
@@ -317,7 +339,7 @@ fn files_tree(g: &Git, status: &crate::git::Status) -> Node {
             .check(check_of(status, &change.path))
             .status(change.kind.letter(), tone_of(change.kind))
             .selected(shown.as_deref() == Some(change.path.as_str()))
-            .menu(file_menu(change))
+            .menu(file_menu(change, check_of(status, &change.path)))
     };
     let mut top = Vec::new();
     for (dir, changes) in &folders {
@@ -1450,4 +1472,32 @@ fn stash_view(g: &Git) -> Node {
 /// The tools, in their dialog (from "More").
 pub fn tools_dialog(g: &Git) -> Node {
     crate::ui::tool_parts(g)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_staged_or_unstaged_from_its_menu() {
+        let change = Change {
+            path: "a.ts".into(),
+            from: None,
+            kind: Kind::Modified,
+        };
+        let actions = |check| -> Vec<String> {
+            file_menu(&change, check)
+                .into_iter()
+                .map(|m| m.action)
+                .collect()
+        };
+        assert!(actions(Check::Off).contains(&"file:stage".to_string()));
+        assert!(!actions(Check::Off).contains(&"file:unstage".to_string()));
+        assert!(actions(Check::On).contains(&"file:unstage".to_string()));
+        assert!(!actions(Check::On).contains(&"file:stage".to_string()));
+        let both = actions(Check::Mixed);
+        assert!(
+            both.contains(&"file:stage".to_string()) && both.contains(&"file:unstage".to_string())
+        );
+    }
 }

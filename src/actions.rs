@@ -750,6 +750,15 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             }
         }
         "refresh" => refresh(p, ctx),
+        "preview:toggle" => {
+            ctx.with(|g| {
+                g.settings.preview_commands = !g.settings.preview_commands;
+                g.draft_settings.preview_commands = g.settings.preview_commands;
+                g.settings.publish();
+            });
+            ctx.save_settings();
+            ctx.render();
+        }
         "dismiss" => {
             ctx.with(|g| g.notice = None);
             ctx.render();

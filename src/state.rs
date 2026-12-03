@@ -165,6 +165,10 @@ pub struct Settings {
     /// What is not committed is put aside during a pull.
     #[serde(default = "yes")]
     pub pull_autostash: bool,
+    /// Each git command that changes something is shown, and runs only once
+    /// the user said yes.
+    #[serde(default)]
+    pub preview_commands: bool,
 }
 
 fn yes() -> bool {
@@ -192,6 +196,7 @@ impl Default for Settings {
             sign_commits: false,
             fetch_prune: true,
             pull_autostash: true,
+            preview_commands: false,
         }
     }
 }
@@ -200,6 +205,7 @@ impl Settings {
     /// Tells the git commands what these settings change for them.
     pub fn publish(&self) {
         crate::git::set_behaviour(self.sign_commits, self.fetch_prune, self.pull_autostash);
+        crate::git::set_preview(self.preview_commands);
     }
 
     pub fn pull(&self) -> PullMode {

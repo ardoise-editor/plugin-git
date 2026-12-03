@@ -842,6 +842,19 @@ impl Plugin for GitPlugin {
         }
         git.draft_settings = git.settings.clone();
         git.settings.publish();
+        // The commands shown first ask in the editor's dialog.
+        let asker = host.clone();
+        git::set_asker(move |line| {
+            asker
+                .request::<bool>(
+                    ardoise_plugin::protocol::methods::CONFIRM,
+                    ardoise_plugin::protocol::ConfirmParams {
+                        message: format!("{}\n\n{line}", t!("git.preview_question")),
+                        confirm: Some(t!("git.preview_run").to_string()),
+                    },
+                )
+                .unwrap_or(false)
+        });
         let ctx = Ctx {
             shared: Arc::new(Mutex::new(git)),
             host: host.clone(),
@@ -866,7 +879,11 @@ impl Plugin for GitPlugin {
                     ctx.quiet_status().await;
                 }
                 let minutes = ctx.with(|g| g.settings.auto_fetch_minutes);
-                if minutes > 0 && fetched.elapsed() >= Duration::from_secs(minutes as u64 * 60) {
+                // Commands shown first: nothing runs unasked, not even a fetch.
+                if minutes > 0
+                    && !git::preview()
+                    && fetched.elapsed() >= Duration::from_secs(minutes as u64 * 60)
+                {
                     fetched = Instant::now();
                     if let Some(repo) = ctx.repo() {
                         if git::fetch(&repo).await.is_ok() {
