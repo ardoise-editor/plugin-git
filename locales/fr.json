@@ -398,5 +398,6 @@
   "git.rebase_cancel": "Annuler",
   "git.rebase_validate": "Valider le rebase",
   "git.rebased_push": "%{name} réécrite : faites un push forcé pour que le dépôt distant l'ait.",
-  "git.force_push_hint": "Réécrite ici : le dépôt distant a encore les anciens commits."
+  "git.force_push_hint": "Réécrite ici : le dépôt distant a encore les anciens commits.",
+  "git.rebase_until_merge": "Au-dessus de la dernière fusion, les commits peuvent être réorganisés : la fusion et ce qui est dessous restent tels quels."
 }

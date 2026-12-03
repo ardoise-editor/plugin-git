@@ -1343,6 +1343,14 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let pick = ctx.with(|g| {
+                let movable = |g: &crate::state::Git, sha: &str| {
+                    g.branch_plan
+                        .as_ref()
+                        .is_some_and(|p| p.iter().any(|i| i.sha == sha))
+                };
+                if (ctrl || shift) && !movable(g, &item) {
+                    return false;
+                }
                 if ctrl {
                     if let Some(i) = g.branch_marked.iter().position(|s| *s == item) {
                         g.branch_marked.remove(i);
@@ -1354,7 +1362,9 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 } else if shift {
                     let shown = crate::view::branch_shown(g);
                     let anchor = g.branch_anchor.clone().unwrap_or_else(|| item.clone());
-                    g.branch_marked = crate::plan_edit::range(&shown, &anchor, &item);
+                    let mut range = crate::plan_edit::range(&shown, &anchor, &item);
+                    range.retain(|sha| movable(g, sha));
+                    g.branch_marked = range;
                     false
                 } else {
                     g.branch_marked = vec![item.clone()];

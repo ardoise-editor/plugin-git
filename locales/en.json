@@ -398,5 +398,6 @@
   "git.rebase_cancel": "Cancel",
   "git.rebase_validate": "Apply the rebase",
   "git.rebased_push": "%{name} rebased: force push it so the remote has it.",
-  "git.force_push_hint": "Rewritten here: the remote still has the old commits."
+  "git.force_push_hint": "Rewritten here: the remote still has the old commits.",
+  "git.rebase_until_merge": "Above the last merge, the commits can be reordered: the merge and what is under it stay as they are."
 }

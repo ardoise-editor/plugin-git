@@ -15,10 +15,9 @@ pub fn move_item(plan: &mut Vec<PlanItem>, from: &str, to: &str) {
         return;
     };
     let item = plan.remove(i);
-    let at = plan
-        .iter()
-        .position(|p| p.sha == to)
-        .map_or(plan.len(), |j| j + 1);
+    // Dropped on a row that cannot move (under the last merge): the
+    // oldest place of those that can.
+    let at = plan.iter().position(|p| p.sha == to).map_or(0, |j| j + 1);
     plan.insert(at, item);
 }
 
@@ -108,6 +107,9 @@ mod tests {
         assert_eq!(shas(&p), ["d", "b", "c", "a"]);
         move_item(&mut p, "x", "a");
         assert_eq!(shas(&p), ["d", "b", "c", "a"]);
+        // On a row under the part that moves: at its oldest place.
+        move_item(&mut p, "a", "under");
+        assert_eq!(shas(&p), ["a", "d", "b", "c"]);
     }
 
     #[test]

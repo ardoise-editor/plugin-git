@@ -590,7 +590,16 @@ fn commit_rows(
 /// The ids of the history of the branch as it is shown (newest first).
 pub fn branch_shown(g: &Git) -> Vec<String> {
     match &g.branch_plan {
-        Some(plan) => plan.iter().rev().map(|p| p.sha.clone()).collect(),
+        Some(plan) => plan
+            .iter()
+            .rev()
+            .map(|p| p.sha.clone())
+            .chain(
+                g.branch_log[plan.len().min(g.branch_log.len())..]
+                    .iter()
+                    .map(|c| c.sha.clone()),
+            )
+            .collect(),
         None => g.branch_log.iter().map(|c| c.sha.clone()).collect(),
     }
 }
@@ -624,7 +633,7 @@ fn plan_rows(g: &Git, plan: &[crate::git::history::PlanItem]) -> Vec<CommitRow> 
             if i > 0 {
                 cell.from_above = vec![(0, 0)];
             }
-            if i + 1 < n {
+            if i + 1 < n || g.branch_log.len() > n {
                 cell.to_below = vec![(0, 0)];
             }
             CommitRow {
@@ -1231,6 +1240,9 @@ fn branch_card(g: &Git, current: &str) -> Node {
     if let Some(plan) = &g.branch_plan {
         // The rebase drawn on the history: undone or run.
         let changed = *plan != g.branch_plan_orig;
+        if plan.len() < g.branch_log.len() {
+            parts.push(text(t!("git.rebase_until_merge").to_string()).style(TextStyle::Muted));
+        }
         let mut line = vec![
             text(t!("git.rebase_hint").to_string()).style(TextStyle::Muted),
             Node::Fill,
@@ -1251,7 +1263,17 @@ fn branch_card(g: &Git, current: &str) -> Node {
     }
     if !g.branch_log.is_empty() {
         let rows = match &g.branch_plan {
-            Some(plan) => plan_rows(g, plan),
+            // What can be reordered, then the merge and what is under it.
+            Some(plan) => {
+                let rest = plan.len().min(g.branch_log.len());
+                let mut rows = plan_rows(g, plan);
+                rows.extend(commit_rows(
+                    g,
+                    &g.branch_log[rest..],
+                    g.branch_rows.get(rest..).unwrap_or_default(),
+                ));
+                rows
+            }
             None => commit_rows(g, &g.branch_log, &g.branch_rows),
         };
         let mut history = commits("branch_commits", rows);

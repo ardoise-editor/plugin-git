@@ -381,12 +381,18 @@ impl Ctx {
             if !reference.starts_with("b:") || g.branch_log.is_empty() {
                 return;
             }
-            if g.branch_log.iter().any(|c| c.parents.len() > 1) {
+            // Above the last merge, the history is a line: that part can be
+            // reordered; the merge and what is under it stay as they are.
+            let editable = g
+                .branch_log
+                .iter()
+                .position(|c| c.parents.len() > 1)
+                .unwrap_or(g.branch_log.len());
+            if editable == 0 {
                 g.branch_plan_error = Some(t!("git.err_merge_commits").to_string());
                 return;
             }
-            let plan: Vec<history::PlanItem> = g
-                .branch_log
+            let plan: Vec<history::PlanItem> = g.branch_log[..editable]
                 .iter()
                 .rev()
                 .map(|c| history::PlanItem {
@@ -396,7 +402,7 @@ impl Ctx {
                     message: c.subject.clone(),
                 })
                 .collect();
-            g.branch_plan_base = g.branch_log.last().and_then(|c| c.parents.first().cloned());
+            g.branch_plan_base = g.branch_log[editable - 1].parents.first().cloned();
             g.branch_plan_orig = plan.clone();
             g.branch_plan = Some(plan);
         });
