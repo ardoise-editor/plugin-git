@@ -170,13 +170,11 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                 } else {
                     Tool::File.label()
                 };
-                let other = ctx.with(|g| {
+                ctx.with(|g| {
                     g.file_target = Some(file);
                     g.tool = Tool::File;
                     g.tools_open = true;
-                    let other = g.repo.as_deref() != Some(root.as_path());
                     g.repo = Some(root);
-                    other
                 });
                 // The dialog first: the editor drops what is drawn for a
                 // dialog that is not open yet, and it would stay "loading".
@@ -187,9 +185,9 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                     Tool::File.subtitle(),
                 );
                 ctx.render();
-                if other {
-                    ctx.refresh().await;
-                }
+                // Its branches and tags read now: with the panel closed
+                // (just started), they were never read.
+                ctx.refresh().await;
             });
         }
         "git.file_history_selection" => {
