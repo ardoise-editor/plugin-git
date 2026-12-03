@@ -59,6 +59,28 @@ impl Tool {
         Tool::Repos,
     ];
 
+    /// Its name in the actions (`tools:remotes`).
+    pub fn id(self) -> &'static str {
+        match self {
+            Tool::File => "file",
+            Tool::Push => "push",
+            Tool::Remotes => "remotes",
+            Tool::Patch => "patch",
+            Tool::Merge => "merge",
+            Tool::Rebase => "rebase",
+            Tool::Clean => "clean",
+            Tool::Trees => "trees",
+            Tool::Bisect => "bisect",
+            Tool::Identity => "identity",
+            Tool::Clone => "clone",
+            Tool::Repos => "repos",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.id() == id)
+    }
+
     pub fn label(self) -> String {
         match self {
             Tool::File => t!("git.tool_file"),
@@ -177,6 +199,23 @@ impl Settings {
             "squash" => MergeMode::Squash,
             _ => MergeMode::Default,
         }
+    }
+}
+
+/// The diff shown in the panel itself: the files of its list, the one
+/// shown, how it is read, its patch, and what it is of (a badge).
+#[derive(Debug, Clone, Default)]
+pub struct PanelDiff {
+    pub files: Vec<(Source, Change)>,
+    pub index: usize,
+    pub options: DiffOptions,
+    pub patch: String,
+    pub label: String,
+}
+
+impl PanelDiff {
+    pub fn current(&self) -> Option<&(Source, Change)> {
+        self.files.get(self.index)
     }
 }
 
@@ -338,6 +377,15 @@ pub struct Git {
     pub clone_dest: String,
     pub repos: Vec<RepoLine>,
 
+    // The panel's own diff, the folders folded in the list of changes, the
+    // dialog of the tools, the form of a new stash.
+    pub panel_diff: Option<PanelDiff>,
+    pub collapsed: std::collections::HashSet<String>,
+    pub tools_open: bool,
+    pub stash_form: bool,
+    /// The field of the branch a stash goes to is shown.
+    pub stash_branch_asked: bool,
+
     // The editor
     pub blame: Option<Blame>,
     pub blame_options: BlameOptions,
@@ -402,6 +450,19 @@ impl Git {
             self.armed = Some(action.to_string());
             false
         }
+    }
+}
+
+/// What a diff of the panel is of, as its badge says.
+pub fn diff_label(source: &Source) -> String {
+    match source {
+        Source::Unstaged => t!("git.badge_unstaged").to_string(),
+        Source::Staged => t!("git.badge_staged").to_string(),
+        Source::Untracked => t!("git.badge_untracked").to_string(),
+        Source::Commit(sha) => t!("git.badge_commit", sha = &sha[..sha.len().min(7)]).to_string(),
+        Source::Stash(i) => t!("git.badge_stash", n = i).to_string(),
+        Source::Tree(rev) => rev.clone(),
+        Source::Range(a, b) => format!("{}..{}", &a[..a.len().min(7)], &b[..b.len().min(7)]),
     }
 }
 

@@ -345,13 +345,376 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(8)]
 }
 
+/// What the new panel adds: the list of changes and its boxes, the diff of
+/// the panel, the menus of the toolbar. True when it was one of those.
+fn panel_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, event: &UiEvent) -> bool {
+    let text = event.text().unwrap_or_default().to_string();
+    if let Some(name) = action.strip_prefix("branch:checkout:") {
+        ctx.with(|g| g.reference = Some(format!("b:{name}")));
+        let inner = UiEvent {
+            panel: event.panel.clone(),
+            action: "ref:checkout".into(),
+            value: None,
+        };
+        self::event(p, ctx, host, &inner);
+        return true;
+    }
+    if let Some(id) = action.strip_prefix("tools:") {
+        let Some(tool) = crate::state::Tool::from_id(id) else {
+            return true;
+        };
+        ctx.with(|g| {
+            g.tool = tool;
+            g.tools_open = true;
+        });
+        ctx.render();
+        let _ = host.open_dialog_with(crate::TOOLS, tool.label(), "sliders-horizontal", "");
+        tool_opened(p, ctx);
+        return true;
+    }
+    if let Some(i) = action.strip_prefix("recent:") {
+        if let Some(message) = i
+            .parse::<usize>()
+            .ok()
+            .and_then(|i| ctx.with(|g| g.recent.get(i).cloned()))
+        {
+            ctx.with(|g| g.message = message);
+            ctx.render();
+        }
+        return true;
+    }
+    if let Some(mode) = action.strip_prefix("pull:") {
+        let Some(mode) = crate::ui::PULL_MODES.iter().find(|(m, _)| *m == mode) else {
+            return true;
+        };
+        let mode = crate::state::Settings {
+            pull_mode: mode.0.to_string(),
+            ..Default::default()
+        }
+        .pull();
+        act(p, ctx, t!("git.pull").to_string(), move |repo| async move {
+            ok(git::pull(&repo, mode, None).await, t!("git.pulled"))
+        });
+        return true;
+    }
+    match action {
+        "files" => {
+            let Some((item, how)) = event.tree_item() else {
+                return true;
+            };
+            let item = item.to_string();
+            match how {
+                ardoise_plugin::protocol::TreeAction::Toggle => {
+                    let folder = item.strip_prefix("d:").unwrap_or(&item).to_string();
+                    ctx.with(|g| {
+                        if !g.collapsed.remove(&folder) {
+                            g.collapsed.insert(folder);
+                        }
+                    });
+                    ctx.render();
+                }
+                ardoise_plugin::protocol::TreeAction::Click => {
+                    if let Some(path) = item.strip_prefix("f:") {
+                        show_change_in_panel(p, ctx, path);
+                    }
+                }
+                ardoise_plugin::protocol::TreeAction::Check => check_files(p, ctx, &item),
+            }
+        }
+        "pdiff:nav" => {
+            ctx.with(|g| {
+                if let Some(d) = &mut g.panel_diff {
+                    if text == "prev" {
+                        d.index = d.index.saturating_sub(1);
+                    } else if d.index + 1 < d.files.len() {
+                        d.index += 1;
+                    }
+                }
+                if g.tab == Tab::Log {
+                    g.commit_file = g
+                        .panel_diff
+                        .as_ref()
+                        .and_then(|d| d.current())
+                        .map(|(_, c)| c.path.clone());
+                }
+            });
+            let ctx = ctx.clone();
+            p.spawn(async move { ctx.send_panel_diff().await });
+        }
+        "pdiff:opts" => {
+            let value = event.value.clone().unwrap_or_default();
+            ctx.with(|g| {
+                if let Some(d) = &mut g.panel_diff {
+                    if let Some(b) = value.get("ignore_blanks").and_then(|v| v.as_bool()) {
+                        d.options.ignore_blanks = b;
+                    }
+                    if let Some(c) = value.get("context").and_then(|v| v.as_u64()) {
+                        d.options.context = c as u32;
+                    }
+                }
+            });
+            let ctx = ctx.clone();
+            p.spawn(async move { ctx.send_panel_diff().await });
+        }
+        "pdiff:stage" => {
+            let value = event.value.clone().unwrap_or_default();
+            let Some(patch) = value
+                .get("patch")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+            else {
+                ctx.with(|g| g.say(Err(t!("git.err_block_patch").to_string())));
+                ctx.render();
+                return true;
+            };
+            let reverse = value
+                .get("reverse")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            act(
+                p,
+                ctx,
+                t!("git.stage").to_string(),
+                move |repo| async move { ok(git::apply_patch(&repo, &patch, reverse).await, "") },
+            );
+        }
+        "pdiff:rollback" => {
+            let Some(block) = text.parse::<usize>().ok() else {
+                return true;
+            };
+            let Some((source, change, options)) = ctx.with(|g| {
+                let d = g.panel_diff.as_ref()?;
+                let (s, c) = d.current()?.clone();
+                Some((s, c, d.options))
+            }) else {
+                return true;
+            };
+            act(
+                p,
+                ctx,
+                t!("git.rollback").to_string(),
+                move |repo| async move {
+                    let diff = git::diff_with(
+                        &repo,
+                        &source,
+                        &change.path,
+                        change.from.as_deref(),
+                        options,
+                    )
+                    .await?;
+                    ok(
+                        git::rollback_block(&repo, &change.path, &diff, block).await,
+                        "",
+                    )
+                },
+            );
+        }
+        "stash:new" => {
+            ctx.with(|g| g.stash_form = !g.stash_form);
+            ctx.render();
+        }
+        "stash:branch_ask" => {
+            ctx.with(|g| g.stash_branch_asked = !g.stash_branch_asked);
+            ctx.render();
+        }
+        "confirm:push:force" => {
+            let Some((branch, upstream)) = ctx.with(|g| {
+                g.status
+                    .as_ref()
+                    .map(|s| (s.branch.clone(), s.upstream.clone()))
+            }) else {
+                return true;
+            };
+            act(p, ctx, t!("git.push").to_string(), move |repo| async move {
+                ok(
+                    history::push_branch(&repo, &branch, upstream.as_deref(), true).await,
+                    t!("git.pushed"),
+                )
+            });
+        }
+        "push:tags" => {
+            let Some((branch, upstream)) = ctx.with(|g| {
+                g.status
+                    .as_ref()
+                    .map(|s| (s.branch.clone(), s.upstream.clone()))
+            }) else {
+                return true;
+            };
+            act(p, ctx, t!("git.push").to_string(), move |repo| async move {
+                let (remote, target, set_upstream) =
+                    match upstream.as_deref().and_then(|u| u.split_once('/')) {
+                        Some((r, b)) => (r.to_string(), b.to_string(), false),
+                        None => (git::default_remote(&repo).await, branch.clone(), true),
+                    };
+                let spec = tools::PushSpec {
+                    remote,
+                    source: branch,
+                    target,
+                    set_upstream,
+                    tags: tools::PushTags::Current,
+                    force: false,
+                };
+                ok(tools::push(&repo, &spec).await, t!("git.pushed"))
+            });
+        }
+        "confirm:rollback_staged" => {
+            let changes = ctx.with(|g| {
+                g.status
+                    .as_ref()
+                    .map(|s| s.staged.clone())
+                    .unwrap_or_default()
+            });
+            act(
+                p,
+                ctx,
+                t!("git.rollback").to_string(),
+                move |repo| async move {
+                    for change in &changes {
+                        git::rollback(&repo, change, true).await?;
+                    }
+                    Ok(String::new())
+                },
+            );
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// A file of the list of changes, in the panel's diff (the list its arrows walk).
+fn show_change_in_panel(p: &GitPlugin, ctx: &Ctx, path: &str) {
+    let files = ctx.with(|g| {
+        g.picked = g
+            .change(false, path)
+            .map(|_| (false, path.to_string()))
+            .or_else(|| g.change(true, path).map(|_| (true, path.to_string())));
+        g.status
+            .as_ref()
+            .map(crate::view::changes_of)
+            .unwrap_or_default()
+    });
+    let Some(index) = files.iter().position(|(_, c)| c.path == path) else {
+        return;
+    };
+    ctx.render();
+    let ctx = ctx.clone();
+    p.spawn(async move { ctx.show_in_panel(files, index).await });
+}
+
+/// A box of the list of changes: the file (or all those of the folder, or
+/// all) goes to the index, or out of it when it is all there.
+fn check_files(p: &GitPlugin, ctx: &Ctx, item: &str) {
+    let Some(status) = ctx.with(|g| g.status.clone()) else {
+        return;
+    };
+    let files = crate::view::changes_of(&status);
+    let paths: Vec<String> = files
+        .iter()
+        .map(|(_, c)| c.path.clone())
+        .filter(|path| match item.split_once(':') {
+            Some(("f", p)) => path == p,
+            Some(("d", dir)) => path.starts_with(&format!("{dir}/")),
+            _ => true,
+        })
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let all_in = paths.iter().all(|path| {
+        status.staged.iter().any(|c| &c.path == path)
+            && !status.unstaged.iter().any(|c| &c.path == path)
+    });
+    if all_in {
+        let paths: Vec<String> = status
+            .staged
+            .iter()
+            .filter(|c| paths.contains(&c.path))
+            .flat_map(git::index_paths)
+            .collect();
+        act(
+            p,
+            ctx,
+            t!("git.unstage").to_string(),
+            move |repo| async move { ok(git::unstage(&repo, &paths).await, "") },
+        );
+    } else {
+        act(
+            p,
+            ctx,
+            t!("git.stage").to_string(),
+            move |repo| async move { ok(git::stage(&repo, &paths).await, "") },
+        );
+    }
+}
+
+/// What a destructive action is called, for its confirmation.
+fn confirm_label(action: &str) -> String {
+    let key = match action {
+        "confirm:file:rollback" => "git.rollback",
+        "confirm:file:delete" => "git.delete",
+        "confirm:rollback_staged" => "git.rollback_checked",
+        "confirm:undo_commit" => "git.undo_commit",
+        "confirm:op:abort" => "git.abort",
+        "confirm:log:revert" => "git.revert",
+        "confirm:log:cherry_pick" => "git.cherry_pick",
+        "confirm:log:drop" => "git.drop",
+        "confirm:ref:delete" => "git.branch_delete",
+        "confirm:ref:force_delete" => "git.branch_force_delete",
+        "confirm:ref:force_push" | "confirm:push:force" => "git.push_force_lease",
+        "confirm:ref:delete_remote_tag" => "git.delete_remote_tag",
+        "confirm:stash:drop" => "git.stash_drop",
+        "confirm:cfile:remove" => "git.file_remove",
+        _ => "git.confirm_generic",
+    };
+    t!(key).to_string()
+}
+
+/// What a row of a list or a tree is, when one of its menu's items is picked
+/// (`{"item": id}`): the file or the commit it acts on.
+fn take_row_of_menu(ctx: &Ctx, action: &str, event: &UiEvent) {
+    let Some(id) = event
+        .value
+        .as_ref()
+        .and_then(|v| v.get("item"))
+        .and_then(|v| v.as_str())
+    else {
+        return;
+    };
+    let file = action.starts_with("file:") || action.starts_with("confirm:file:");
+    let commit = action.starts_with("log:") || action.starts_with("confirm:log:");
+    ctx.with(|g| {
+        if file {
+            let path = id.strip_prefix("f:").unwrap_or(id).to_string();
+            let staged = g.change(false, &path).is_none() && g.change(true, &path).is_some();
+            g.picked = Some((staged, path));
+        } else if commit {
+            g.selected = vec![id.to_string()];
+        }
+    });
+}
+
 pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
     let action = event.action.as_str();
     let text = event.text().unwrap_or_default().to_string();
     let checked = event.checked().unwrap_or(false);
-    // A click elsewhere disarms a button that asks to be clicked twice.
-    if !action.starts_with("confirm:") {
+    take_row_of_menu(ctx, action, event);
+    // What cannot be undone asks first (a popin of the editor); the answer
+    // arms the action, which then runs.
+    if action.starts_with("confirm:") {
+        let what = confirm_label(action);
+        let yes = host
+            .confirm(t!("git.confirm_question", what = what.as_str()).to_string())
+            .unwrap_or(false);
+        if !yes {
+            ctx.with(|g| g.armed = None);
+            return;
+        }
+        ctx.with(|g| g.armed = Some(action.to_string()));
+    } else {
         ctx.with(|g| g.armed = None);
+    }
+    if panel_event(p, ctx, host, action, event) {
+        return;
     }
     match action {
         // ── The panel ──────────────────────────────────────────────────
@@ -588,12 +951,19 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                         return;
                     };
                     let files = history::stash_files(&repo, index).await.unwrap_or_default();
+                    let shown: Vec<(Source, Change)> = files
+                        .iter()
+                        .map(|c| (Source::Stash(index), c.clone()))
+                        .collect();
                     ctx.with(|g| {
                         if g.stash == Some(index) {
                             g.stash_files = files;
                         }
                     });
                     ctx.render();
+                    if !shown.is_empty() {
+                        ctx.show_in_panel(shown, 0).await;
+                    }
                 });
             }
         }
@@ -606,14 +976,8 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
                 .into_iter()
                 .map(|c| (Source::Stash(index), c))
                 .collect();
-            show_files(
-                p,
-                ctx,
-                format!("stash:{index}"),
-                format!("stash@{{{index}}}"),
-                files,
-                start,
-            );
+            let ctx = ctx.clone();
+            p.spawn(async move { ctx.show_in_panel(files, start).await });
         }
         "stash_message" => ctx.with(|g| g.stash_message = text),
         "stash_branch" => ctx.with(|g| g.stash_branch = text),
@@ -743,19 +1107,12 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             };
             let start = files.iter().position(|c| c.path == text).unwrap_or(0);
             ctx.with(|g| g.commit_file = Some(text.clone()));
-            ctx.render();
             let files = files
                 .into_iter()
                 .map(|c| (Source::Commit(commit.sha.clone()), c))
                 .collect();
-            show_files(
-                p,
-                ctx,
-                format!("commit:{}", commit.sha),
-                format!("{} {}", short(&commit.sha), commit.subject),
-                files,
-                start,
-            );
+            let ctx = ctx.clone();
+            p.spawn(async move { ctx.show_in_panel(files, start).await });
         }
         "show_filters" => {
             ctx.with(|g| g.show_filters = !g.show_filters);

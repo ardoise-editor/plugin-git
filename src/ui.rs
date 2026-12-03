@@ -2,13 +2,12 @@
 
 use ardoise_plugin::ui::{
     button, card, checkbox, column, editor, help, input, item, list, row, scroll, select,
-    separator, space, text, tree, tree_item, ButtonStyle, Item, Node, TextStyle, TreeItem,
+    separator, text, ButtonStyle, Node, TextStyle,
 };
 
 use crate::git::history::{PlanAction, SearchMode};
 use crate::git::tools::PushTags;
-use crate::git::{Change, Kind, Operation};
-use crate::state::{self, Dialog, Git, RefDialog, Settings, Tab, Tool};
+use crate::state::{self, Dialog, Git, RefDialog, Settings, Tool};
 
 type Label = fn() -> String;
 
@@ -90,81 +89,7 @@ fn armed_button(g: &Git, label: String, action: &str, enabled: bool) -> Node {
     }
 }
 
-/// The whole panel: the tabs, what is said, then the tab.
-pub fn panel(g: &Git) -> Node {
-    let free = g.busy.is_none();
-    // Outside of a repository there is nothing to go from one tab to another
-    // for: they are all off, and the panel says how to get one.
-    let in_repo = g.repo.is_some();
-    let tab = |label: String, action: &str, this: Tab| {
-        let style = if g.tab == this && in_repo {
-            ButtonStyle::Primary
-        } else {
-            ButtonStyle::Ghost
-        };
-        button(label, action).button_style(style).enabled(in_repo)
-    };
-    let mut header = vec![
-        tab(t!("git.tab_commit").to_string(), "tab:commit", Tab::Commit),
-        tab(t!("git.tab_stash").to_string(), "tab:stash", Tab::Stash),
-        tab(t!("git.tab_log").to_string(), "tab:log", Tab::Log),
-        tab(
-            t!("git.tab_branches").to_string(),
-            "tab:branches",
-            Tab::Branches,
-        ),
-        tab(t!("git.tab_tools").to_string(), "tab:tools", Tab::Tools),
-    ];
-    if let Some(status) = &g.status {
-        header.push(
-            text(state::branch_label(
-                &status.branch,
-                status.ahead,
-                status.behind,
-            ))
-            .style(TextStyle::Muted),
-        );
-    }
-    if g.repo.is_some() {
-        header.extend([
-            tool_button(t!("git.refresh").to_string(), "refresh", free),
-            tool_button(t!("git.fetch").to_string(), "fetch", free),
-            tool_button(t!("git.pull").to_string(), "pull", free),
-            tool_button(t!("git.push").to_string(), "push", free),
-        ]);
-    }
-    let mut body = vec![row(header).spacing(4.0)];
-    if let Some(busy) = &g.busy {
-        body.push(text(format!("{busy}…")).style(TextStyle::Muted));
-    }
-    if let Some((notice, error)) = &g.notice {
-        body.push(
-            row([
-                text(notice.clone()).style(if *error {
-                    TextStyle::Error
-                } else {
-                    TextStyle::Muted
-                }),
-                tool_button("×", "dismiss", true),
-            ])
-            .spacing(6.0),
-        );
-    }
-    body.push(separator());
-    let content = match (&g.repo, g.tab) {
-        (None, _) if g.searched => no_repository(g),
-        (None, _) => space(0.0),
-        (_, Tab::Tools) => tools_tab(g),
-        (Some(_), Tab::Commit) => commit_tab(g),
-        (Some(_), Tab::Stash) => stash_tab(g),
-        (Some(_), Tab::Log) => log_tab(g),
-        (Some(_), Tab::Branches) => branches_tab(g),
-    };
-    body.push(content);
-    column(body).spacing(6.0).padding(8.0)
-}
-
-fn no_repository(g: &Git) -> Node {
+pub(crate) fn no_repository(g: &Git) -> Node {
     let init = match &g.init_dir {
         Some(dir) => t!("git.init_in", dir = dir.display().to_string()).to_string(),
         None => t!("git.init").to_string(),
@@ -192,339 +117,8 @@ fn no_repository(g: &Git) -> Node {
     .spacing(8.0)
 }
 
-fn kind_letter(kind: Kind) -> &'static str {
-    kind.letter()
-}
-
-fn change_items(changes: &[Change]) -> Vec<Item> {
-    const LIMIT: usize = 1000;
-    changes
-        .iter()
-        .take(LIMIT)
-        .map(|c| {
-            let label = match &c.from {
-                Some(from) => format!("{from} → {}", c.path),
-                None => c.path.clone(),
-            };
-            item(c.path.clone(), label).detail(kind_letter(c.kind))
-        })
-        .collect()
-}
-
-fn commit_tab(g: &Git) -> Node {
-    let Some(status) = &g.status else {
-        return space(0.0);
-    };
-    let free = g.busy.is_none();
-    let mut parts = Vec::new();
-
-    // A merge, rebase… stopped on conflicts.
-    let conflicts = g.conflicts();
-    if let Some(operation) = status.operation {
-        let op = match operation {
-            Operation::Merge => t!("git.op_merge"),
-            Operation::Rebase => t!("git.op_rebase"),
-            Operation::CherryPick => t!("git.op_cherry_pick"),
-            Operation::Revert => t!("git.op_revert"),
-        }
-        .to_string();
-        let said = if conflicts.is_empty() {
-            t!("git.op_ready", op = op.as_str()).to_string()
-        } else {
-            t!("git.op_conflicts", op = op.as_str(), n = conflicts.len()).to_string()
-        };
-        parts.push(
-            row([
-                text(said).style(TextStyle::Bold),
-                tool_button(
-                    t!("git.continue").to_string(),
-                    "op:continue",
-                    free && conflicts.is_empty(),
-                ),
-                tool_button(t!("git.skip").to_string(), "op:skip", free),
-                armed_button(g, t!("git.abort").to_string(), "confirm:op:abort", free),
-            ])
-            .spacing(6.0),
-        );
-    }
-    if !conflicts.is_empty() {
-        let picked = g.picked.as_ref().map(|(_, p)| p.clone());
-        let items: Vec<Item> = conflicts
-            .iter()
-            .map(|c| item(c.path.clone(), c.path.clone()).detail("!"))
-            .collect();
-        let mut conflict_list = list("conflicts", items);
-        if let Some(p) = &picked {
-            conflict_list = conflict_list.selected(p.clone());
-        }
-        let on = picked
-            .as_ref()
-            .is_some_and(|p| conflicts.iter().any(|c| &c.path == p));
-        parts.extend([
-            text(t!("git.conflicts_title", n = conflicts.len()).to_string())
-                .style(TextStyle::Heading),
-            conflict_list,
-            row([
-                tool_button(
-                    t!("git.accept_yours").to_string(),
-                    "accept_yours",
-                    free && on,
-                ),
-                tool_button(
-                    t!("git.accept_theirs").to_string(),
-                    "accept_theirs",
-                    free && on,
-                ),
-                tool_button(
-                    t!("git.merge_manually").to_string(),
-                    "merge_file",
-                    free && on,
-                ),
-            ])
-            .spacing(6.0),
-        ]);
-    }
-
-    // The files: staged, then the others.
-    let picked = |staged: bool| {
-        g.picked
-            .as_ref()
-            .filter(|(s, _)| *s == staged)
-            .map(|(_, p)| p.clone())
-    };
-    let section = |staged: bool| {
-        let changes: Vec<Change> = if staged {
-            status.staged.clone()
-        } else {
-            status
-                .unstaged
-                .iter()
-                .filter(|c| c.kind != Kind::Conflict)
-                .cloned()
-                .collect()
-        };
-        let (title, all, all_action) = if staged {
-            (
-                t!("git.staged", n = changes.len()).to_string(),
-                t!("git.unstage").to_string(),
-                "unstage_all",
-            )
-        } else {
-            (
-                t!("git.changes", n = changes.len()).to_string(),
-                t!("git.stage").to_string(),
-                "stage_all",
-            )
-        };
-        let mut nodes = vec![row([
-            text(title).style(TextStyle::Heading),
-            tool_button(all, all_action, free && !changes.is_empty()),
-        ])
-        .spacing(6.0)];
-        if changes.len() > 1000 {
-            nodes.push(text(
-                t!("git.too_many_files", n = changes.len() - 1000).to_string(),
-            ));
-        }
-        let mut files = list(
-            if staged { "staged" } else { "unstaged" },
-            change_items(&changes),
-        );
-        if let Some(p) = picked(staged) {
-            files = files.selected(p);
-        }
-        nodes.push(files);
-        nodes
-    };
-    let mut lists = section(true);
-    lists.extend(section(false));
-    if status.staged.is_empty() && status.unstaged.is_empty() {
-        lists.push(text(t!("git.nothing_to_commit").to_string()).style(TextStyle::Muted));
-    }
-    // The lists take the room left: the message and the buttons under them
-    // stay in sight, however low the panel is.
-    parts.push(scroll(column(lists).spacing(4.0)));
-
-    // What can be done to the file picked.
-    if let Some((staged, path)) = &g.picked {
-        if let Some(change) = g.change(*staged, path) {
-            let untracked = change.kind == Kind::Untracked;
-            let mut actions = vec![text(path.clone()).style(TextStyle::Mono)];
-            actions.push(if *staged {
-                tool_button(t!("git.file_unstage").to_string(), "file:unstage", free)
-            } else {
-                tool_button(t!("git.file_stage").to_string(), "file:stage", free)
-            });
-            actions.extend([
-                tool_button(t!("git.file_diff").to_string(), "file:diff", true),
-                tool_button(t!("git.open_file").to_string(), "file:open", true),
-                tool_button(
-                    t!("git.file_history").to_string(),
-                    "file:history",
-                    !untracked,
-                ),
-                tool_button(t!("git.file_commit").to_string(), "file:commit_only", free),
-            ]);
-            if untracked {
-                actions.push(armed_button(
-                    g,
-                    t!("git.delete").to_string(),
-                    "confirm:file:delete",
-                    free,
-                ));
-                actions.push(tool_button(
-                    t!("git.ignore_file").to_string(),
-                    "file:ignore",
-                    free,
-                ));
-            } else {
-                actions.push(armed_button(
-                    g,
-                    t!("git.rollback").to_string(),
-                    "confirm:file:rollback",
-                    free,
-                ));
-                actions.push(tool_button(
-                    t!("git.stash_file").to_string(),
-                    "file:stash",
-                    free,
-                ));
-            }
-            parts.push(row(actions).spacing(4.0));
-        }
-    }
-
-    // The message, and committing.
-    parts.push(separator());
-    parts.push(
-        editor("message", g.message.clone(), "")
-            .placeholder(t!("git.message_placeholder").to_string())
-            .height(90.0),
-    );
-    let mut commit_row = vec![
-        checkbox("amend", t!("git.amend").to_string(), g.amend),
-        tool_button(t!("git.commit_options").to_string(), "show_options", true),
-    ];
-    if !g.recent.is_empty() {
-        commit_row.push(
-            select(
-                "recent",
-                g.recent
-                    .iter()
-                    .map(|m| m.lines().next().unwrap_or_default().to_string()),
-                None,
-            )
-            .placeholder(t!("git.recent_messages").to_string()),
-        );
-    }
-    commit_row.extend([
-        button(t!("git.commit").to_string(), "commit")
-            .button_style(ButtonStyle::Primary)
-            .enabled(free),
-        button(t!("git.commit_push").to_string(), "commit_push").enabled(free),
-        armed_button(
-            g,
-            t!("git.undo_commit").to_string(),
-            "confirm:undo_commit",
-            free,
-        ),
-    ]);
-    parts.push(row(commit_row).spacing(6.0));
-    if g.show_options {
-        parts.push(
-            row([
-                checkbox("signoff", t!("git.signoff").to_string(), g.options.signoff),
-                checkbox(
-                    "no_verify",
-                    t!("git.no_verify").to_string(),
-                    g.options.no_verify,
-                ),
-                checkbox("sign", t!("git.sign").to_string(), g.options.sign),
-                input(
-                    "author",
-                    g.options.author.clone(),
-                    t!("git.author_placeholder").to_string(),
-                ),
-            ])
-            .spacing(8.0),
-        );
-    }
-    column(parts).spacing(6.0)
-}
-
-fn stash_tab(g: &Git) -> Node {
-    let free = g.busy.is_none();
-    let mut parts = vec![
-        row([
-            input(
-                "stash_message",
-                g.stash_message.clone(),
-                t!("git.stash_message").to_string(),
-            ),
-            checkbox(
-                "stash_keep_index",
-                t!("git.stash_keep_index").to_string(),
-                g.stash_keep_index,
-            ),
-            checkbox(
-                "stash_staged",
-                t!("git.stash_staged").to_string(),
-                g.stash_staged,
-            ),
-            button(t!("git.stash_push").to_string(), "stash:push")
-                .button_style(ButtonStyle::Primary)
-                .enabled(free),
-        ])
-        .spacing(6.0),
-        separator(),
-    ];
-    if g.stashes.is_empty() {
-        parts.push(text(t!("git.no_stash").to_string()).style(TextStyle::Muted));
-        return column(parts).spacing(6.0);
-    }
-    let items: Vec<Item> = g
-        .stashes
-        .iter()
-        .map(|s| {
-            item(
-                s.index.to_string(),
-                format!("stash@{{{}}}  {}", s.index, s.message),
-            )
-            .detail(format!("{} · {}", s.branch, state::format_date(s.time)))
-        })
-        .collect();
-    let mut stashes = list("stashes", items);
-    if let Some(i) = g.stash {
-        stashes = stashes.selected(i.to_string());
-    }
-    parts.push(scroll(stashes).height(160.0));
-    if g.stash.is_some() {
-        parts.push(
-            row([
-                tool_button(t!("git.stash_apply").to_string(), "stash:apply", free),
-                tool_button(t!("git.stash_pop").to_string(), "stash:pop", free),
-                armed_button(
-                    g,
-                    t!("git.stash_drop").to_string(),
-                    "confirm:stash:drop",
-                    free,
-                ),
-                input(
-                    "stash_branch",
-                    g.stash_branch.clone(),
-                    t!("git.stash_branch_name").to_string(),
-                ),
-                tool_button(t!("git.stash_branch").to_string(), "stash:branch", free),
-            ])
-            .spacing(6.0),
-        );
-        parts.push(list("stash_files", change_items(&g.stash_files)));
-    }
-    column(parts).spacing(6.0)
-}
-
 /// The lanes of the graph of a commit, as text.
-fn graph_text(row: &crate::git::graph::GraphRow, width: usize, in_head: bool) -> String {
+pub(crate) fn graph_text(row: &crate::git::graph::GraphRow, width: usize, in_head: bool) -> String {
     let mut cells = vec![' '; width.max(row.lane + 1)];
     for (from, to) in row
         .through
@@ -542,279 +136,65 @@ fn graph_text(row: &crate::git::graph::GraphRow, width: usize, in_head: bool) ->
     cells.into_iter().collect()
 }
 
-fn log_tab(g: &Git) -> Node {
-    let free = g.busy.is_none();
-    if let Some((_, plan)) = &g.plan {
-        return rebase_plan(plan, free);
-    }
-    let mut revs = vec![
-        t!("git.head_current").to_string(),
-        all_branches(),
-        t!("git.reflog").to_string(),
-    ];
-    revs.extend(
-        g.refs
-            .branches
-            .iter()
-            .map(|b| b.name.clone())
-            .chain(g.refs.tags.iter().cloned()),
+/// The filters of the history: author, dates, path, first parent, merges.
+pub(crate) fn filters_part(g: &Git) -> Node {
+    let mut parts = Vec::new();
+    let f = &g.filter;
+    parts.push(
+        row([
+            input(
+                "filter_author",
+                f.author.clone(),
+                t!("git.filter_author").to_string(),
+            )
+            .on_submit("filter:apply"),
+            input(
+                "filter_since",
+                f.since.clone(),
+                t!("git.filter_since").to_string(),
+            )
+            .on_submit("filter:apply"),
+            input(
+                "filter_until",
+                f.until.clone(),
+                t!("git.filter_until").to_string(),
+            )
+            .on_submit("filter:apply"),
+            input(
+                "filter_path",
+                f.path.clone(),
+                t!("git.filter_path").to_string(),
+            )
+            .on_submit("filter:apply"),
+        ])
+        .spacing(6.0),
     );
-    let shown = match g.log_rev.as_str() {
-        "HEAD" => t!("git.head_current").to_string(),
-        crate::git::history::ALL => all_branches(),
-        crate::git::history::REFLOG => t!("git.reflog").to_string(),
-        other => other.to_string(),
-    };
-    let modes = search_modes();
-    let mut parts = vec![row([
-        select("log_rev", revs, Some(shown)),
-        input(
-            "search",
-            g.search.clone(),
-            t!("git.search_placeholder").to_string(),
-        )
-        .on_submit("search_run"),
-        select(
-            "search_mode",
-            modes.iter().map(|(_, l)| l.clone()),
-            label_of(&modes, &g.search_mode),
+    let mut line = vec![
+        checkbox(
+            "filter_first_parent",
+            t!("git.filter_first_parent").to_string(),
+            f.first_parent,
         ),
-        checkbox("several", t!("git.pick_several").to_string(), g.several),
-        tool_button(t!("git.filters").to_string(), "show_filters", true),
-    ])
-    .spacing(6.0)];
-    if g.show_filters {
-        let f = &g.filter;
-        parts.push(
-            row([
-                input(
-                    "filter_author",
-                    f.author.clone(),
-                    t!("git.filter_author").to_string(),
-                )
-                .on_submit("filter:apply"),
-                input(
-                    "filter_since",
-                    f.since.clone(),
-                    t!("git.filter_since").to_string(),
-                )
-                .on_submit("filter:apply"),
-                input(
-                    "filter_until",
-                    f.until.clone(),
-                    t!("git.filter_until").to_string(),
-                )
-                .on_submit("filter:apply"),
-                input(
-                    "filter_path",
-                    f.path.clone(),
-                    t!("git.filter_path").to_string(),
-                )
-                .on_submit("filter:apply"),
-            ])
-            .spacing(6.0),
-        );
-        let mut line = vec![
-            checkbox(
-                "filter_first_parent",
-                t!("git.filter_first_parent").to_string(),
-                f.first_parent,
-            ),
-            checkbox(
-                "filter_no_merges",
-                t!("git.filter_no_merges").to_string(),
-                f.no_merges,
-            ),
-            tool_button(t!("git.filter_apply").to_string(), "filter:apply", true),
-            tool_button(t!("git.filter_clear").to_string(), "filter:clear", true),
-        ];
-        if let Some((path, first, last)) = &f.lines {
-            let lines = format!("{path}:{first}-{last}");
-            line.push(
-                text(t!("git.lines_history_of", lines = lines.as_str()).to_string())
-                    .style(TextStyle::Bold),
-            );
-        }
-        parts.push(row(line).spacing(8.0));
-    }
-    if let Some(path) = &g.log_path {
-        parts.push(
-            row([
-                text(t!("git.file_history_of", file = path.as_str()).to_string())
-                    .style(TextStyle::Bold),
-                tool_button(t!("git.filter_clear").to_string(), "log:clear_file", true),
-            ])
-            .spacing(6.0),
+        checkbox(
+            "filter_no_merges",
+            t!("git.filter_no_merges").to_string(),
+            f.no_merges,
+        ),
+        tool_button(t!("git.filter_apply").to_string(), "filter:apply", true),
+        tool_button(t!("git.filter_clear").to_string(), "filter:clear", true),
+    ];
+    if let Some((path, first, last)) = &f.lines {
+        let lines = format!("{path}:{first}-{last}");
+        line.push(
+            text(t!("git.lines_history_of", lines = lines.as_str()).to_string())
+                .style(TextStyle::Bold),
         );
     }
-    if g.commits.is_empty() {
-        parts.push(text(t!("git.no_commits").to_string()).style(TextStyle::Muted));
-        return column(parts).spacing(6.0);
-    }
-    let width = crate::git::graph::width(&g.rows);
-    let items: Vec<Item> = g
-        .commits
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let head = g.in_head.is_empty() || g.in_head.contains(&c.sha);
-            let lanes = g
-                .rows
-                .get(i)
-                .map(|r| graph_text(r, width, head))
-                .unwrap_or_default();
-            let mark = if g.several && g.selected.contains(&c.sha) {
-                "☑ "
-            } else {
-                ""
-            };
-            let refs = if c.refs.is_empty() {
-                String::new()
-            } else {
-                format!("[{}] ", c.refs.join(", "))
-            };
-            item(c.sha.clone(), format!("{lanes} {mark}{refs}{}", c.subject)).detail(format!(
-                "{} · {} · {}",
-                &c.sha[..c.sha.len().min(8)],
-                c.author,
-                state::format_date(c.time)
-            ))
-        })
-        .collect();
-    let mut commits = list("commits", items);
-    if let Some(sha) = g.selected.last() {
-        commits = commits.selected(sha.clone());
-    }
-    parts.push(scroll(commits).height(260.0));
-    if g.commits.len() >= g.limit {
-        parts.push(tool_button(
-            t!("git.load_more").to_string(),
-            "load_more",
-            true,
-        ));
-    }
-    if let Some(commit) = g.commit() {
-        let n = g.selected.len();
-        if n > 1 {
-            parts.push(text(t!("git.n_selected", n = n).to_string()).style(TextStyle::Bold));
-        }
-        parts.push(
-            row([
-                tool_button(
-                    t!("git.checkout").to_string(),
-                    "log:checkout",
-                    free && n == 1,
-                ),
-                tool_button(
-                    t!("git.log_branch_here").to_string(),
-                    "log:branch",
-                    free && n == 1,
-                ),
-                tool_button(
-                    t!("git.log_tag_here").to_string(),
-                    "log:tag",
-                    free && n == 1,
-                ),
-                tool_button(t!("git.reset").to_string(), "log:reset", free && n == 1),
-                tool_button(t!("git.copy_hash").to_string(), "log:copy", n == 1),
-                tool_button(t!("git.diff_tree").to_string(), "log:diff_tree", n == 1),
-                tool_button(
-                    t!("git.log_compare_two").to_string(),
-                    "log:compare_two",
-                    n == 2,
-                ),
-                tool_button(t!("git.patch_copy").to_string(), "log:patch", true),
-            ])
-            .spacing(2.0),
-        );
-        parts.push(
-            row([
-                armed_button(g, t!("git.revert").to_string(), "confirm:log:revert", free),
-                armed_button(
-                    g,
-                    t!("git.cherry_pick").to_string(),
-                    "confirm:log:cherry_pick",
-                    free,
-                ),
-                tool_button(t!("git.reword").to_string(), "log:reword", free && n == 1),
-                tool_button(t!("git.squash").to_string(), "log:squash", free && n > 1),
-            ])
-            .spacing(2.0),
-        );
-        // A row of their own: eight in one are wider than the window in French.
-        parts.push(
-            row([
-                armed_button(g, t!("git.drop").to_string(), "confirm:log:drop", free),
-                tool_button(t!("git.fixup").to_string(), "log:fixup", free && n == 1),
-                tool_button(
-                    t!("git.squash_into").to_string(),
-                    "log:squash_into",
-                    free && n == 1,
-                ),
-                tool_button(
-                    t!("git.log_rebase_from").to_string(),
-                    "log:rebase_from",
-                    free && n == 1,
-                ),
-            ])
-            .spacing(2.0),
-        );
-        if let Some(dialog) = &g.dialog {
-            parts.push(log_dialog(g, dialog, &commit.sha));
-        }
-        parts.push(
-            text(format!(
-                "{} <{}> · {}",
-                commit.author,
-                commit.email,
-                state::format_time(commit.time)
-            ))
-            .style(TextStyle::Muted),
-        );
-        if let Some(signature) = &g.signature {
-            parts.push(text(signature.clone()).style(TextStyle::Muted));
-        }
-        if !g.containing.is_empty() {
-            let shown: Vec<&str> = g.containing.iter().take(8).map(String::as_str).collect();
-            parts.push(
-                text(
-                    t!(
-                        "git.in_branches",
-                        n = g.containing.len(),
-                        list = shown.join(", ")
-                    )
-                    .to_string(),
-                )
-                .style(TextStyle::Muted),
-            );
-        }
-        parts.push(text(g.commit_message.clone()).style(TextStyle::Mono));
-        let mut files = list("commit_files", change_items(&g.commit_files));
-        if let Some(f) = &g.commit_file {
-            files = files.selected(f.clone());
-        }
-        parts.push(files);
-        if g.commit_file.is_some() && n == 1 {
-            parts.push(
-                row([
-                    tool_button(t!("git.file_get").to_string(), "cfile:get", free),
-                    tool_button(t!("git.file_apply").to_string(), "cfile:apply", free),
-                    armed_button(
-                        g,
-                        t!("git.file_remove").to_string(),
-                        "confirm:cfile:remove",
-                        free,
-                    ),
-                    tool_button(t!("git.file_extract").to_string(), "cfile:extract", free),
-                ])
-                .spacing(4.0),
-            );
-        }
-    }
+    parts.push(row(line).spacing(8.0));
     column(parts).spacing(6.0)
 }
 
-fn log_dialog(g: &Git, dialog: &Dialog, sha: &str) -> Node {
+pub(crate) fn log_dialog(g: &Git, dialog: &Dialog, sha: &str) -> Node {
     let short = &sha[..sha.len().min(8)];
     let field = match dialog {
         Dialog::Branch => column([
@@ -873,7 +253,7 @@ fn log_dialog(g: &Git, dialog: &Dialog, sha: &str) -> Node {
     .spacing(6.0)
 }
 
-fn rebase_plan(plan: &[crate::git::history::PlanItem], free: bool) -> Node {
+pub(crate) fn rebase_plan(plan: &[crate::git::history::PlanItem], free: bool) -> Node {
     let actions = plan_actions();
     let mut rows = vec![text(t!("git.rebase_help").to_string()).style(TextStyle::Muted)];
     for (i, item) in plan.iter().enumerate() {
@@ -906,201 +286,47 @@ fn rebase_plan(plan: &[crate::git::history::PlanItem], free: bool) -> Node {
     scroll(column(rows).spacing(4.0))
 }
 
-fn branches_tab(g: &Git) -> Node {
+/// The form of a new branch, a new name, a new tag.
+pub(crate) fn ref_dialog_part(g: &Git, dialog: &RefDialog) -> Node {
     let free = g.busy.is_none();
-    let filter = g.branch_filter.to_lowercase();
-    let keep = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
-    let branch_item = |prefix: &str, b: &crate::git::history::Branch| -> TreeItem {
-        let mut detail = String::new();
-        if b.ahead > 0 {
-            detail.push_str(&format!("↑{} ", b.ahead));
-        }
-        if b.behind > 0 {
-            detail.push_str(&format!("↓{}", b.behind));
-        }
-        let label = if b.current {
-            format!("● {}", b.name)
-        } else {
-            b.name.clone()
-        };
-        tree_item(format!("{prefix}:{}", b.name), label).detail(detail.trim().to_string())
+    let title = match dialog {
+        RefDialog::Create => match &g.reference {
+            Some(r) => t!(
+                "git.new_branch_from",
+                from = r.split_once(':').map_or(r.as_str(), |x| x.1)
+            )
+            .to_string(),
+            None => t!("git.new_branch_here").to_string(),
+        },
+        RefDialog::Rename => t!("git.rename").to_string(),
+        RefDialog::Tag => t!("git.new_tag_name").to_string(),
     };
-    let local: Vec<TreeItem> = g
-        .refs
-        .branches
-        .iter()
-        .filter(|b| !b.remote && keep(&b.name))
-        .map(|b| branch_item("b", b))
-        .collect();
-    let remote: Vec<TreeItem> = g
-        .refs
-        .branches
-        .iter()
-        .filter(|b| b.remote && keep(&b.name))
-        .map(|b| branch_item("r", b))
-        .collect();
-    let tags: Vec<TreeItem> = g
-        .refs
-        .tags
-        .iter()
-        .filter(|t| keep(t))
-        .map(|t| tree_item(format!("t:{t}"), t.clone()))
-        .collect();
-    let group = |id: &str, label: String, children: Vec<TreeItem>| {
-        tree_item(id, label)
-            .expandable()
-            .expanded(true)
-            .children(children)
-    };
-    let mut refs = tree(
-        "refs",
-        [
-            group("g:local", t!("git.branches_local").to_string(), local),
-            group("g:remote", t!("git.branches_remote").to_string(), remote),
-            group("g:tags", t!("git.branches_tags").to_string(), tags),
-        ],
-    );
-    if let Some(r) = &g.reference {
-        refs = refs.selected(r.clone());
+    let mut fields = vec![
+        text(title).style(TextStyle::Bold),
+        input(
+            "ref_name",
+            g.ref_name.clone(),
+            t!("git.new_branch_name").to_string(),
+        )
+        .on_submit("ref_dialog:ok"),
+    ];
+    if *dialog == RefDialog::Tag {
+        fields.push(input(
+            "tag_message",
+            g.tag_message.clone(),
+            t!("git.new_tag_message").to_string(),
+        ));
     }
-    let mut parts = vec![
+    fields.push(
         row([
-            input(
-                "branch_filter",
-                g.branch_filter.clone(),
-                t!("git.branch_filter").to_string(),
-            ),
-            tool_button(t!("git.new_branch_here").to_string(), "ref:create", free),
+            button(t!("git.ok").to_string(), "ref_dialog:ok")
+                .button_style(ButtonStyle::Primary)
+                .enabled(free),
+            button(t!("git.cancel").to_string(), "ref_dialog:cancel"),
         ])
         .spacing(6.0),
-        scroll(refs).height(240.0),
-    ];
-    let current = g
-        .status
-        .as_ref()
-        .map(|s| s.branch.clone())
-        .unwrap_or_default();
-    if let Some(id) = &g.reference {
-        let (kind, name) = id.split_once(':').unwrap_or(("", id));
-        let mut actions = vec![text(name.to_string()).style(TextStyle::Bold)];
-        match kind {
-            "b" | "r" => {
-                let is_current = kind == "b" && name == current;
-                actions.extend([
-                    tool_button(
-                        t!("git.branch_checkout").to_string(),
-                        "ref:checkout",
-                        free && !is_current,
-                    ),
-                    tool_button(
-                        t!("git.branch_merge", current = current.as_str()).to_string(),
-                        "ref:merge",
-                        free && !is_current,
-                    ),
-                    tool_button(
-                        t!("git.branch_rebase", current = current.as_str()).to_string(),
-                        "ref:rebase",
-                        free && !is_current,
-                    ),
-                    tool_button(t!("git.pull").to_string(), "ref:pull", free),
-                    tool_button(t!("git.tab_log").to_string(), "ref:log", true),
-                    tool_button(t!("git.compare_local").to_string(), "ref:compare", true),
-                ]);
-                if kind == "b" {
-                    actions.extend([
-                        tool_button(t!("git.push").to_string(), "ref:push", free),
-                        armed_button(
-                            g,
-                            t!("git.force_push").to_string(),
-                            "confirm:ref:force_push",
-                            free,
-                        ),
-                        tool_button(t!("git.rename").to_string(), "ref:rename", free),
-                    ]);
-                } else {
-                    actions.push(tool_button(t!("git.fetch").to_string(), "ref:fetch", free));
-                }
-                actions.push(tool_button(
-                    t!("git.log_tag_here").to_string(),
-                    "ref:tag",
-                    free,
-                ));
-                actions.push(armed_button(
-                    g,
-                    t!("git.branch_delete").to_string(),
-                    "confirm:ref:delete",
-                    free && !is_current,
-                ));
-                if g.notice
-                    .as_ref()
-                    .is_some_and(|(n, _)| t!("git.branch_not_merged", name = name) == n.as_str())
-                {
-                    actions.push(armed_button(
-                        g,
-                        t!("git.branch_force_delete").to_string(),
-                        "confirm:ref:force_delete",
-                        free,
-                    ));
-                }
-            }
-            "t" => actions.extend([
-                tool_button(t!("git.checkout").to_string(), "ref:checkout", free),
-                tool_button(t!("git.tab_log").to_string(), "ref:log", true),
-                tool_button(t!("git.compare_local").to_string(), "ref:compare", true),
-                tool_button(t!("git.push_tag").to_string(), "ref:push_tag", free),
-                armed_button(
-                    g,
-                    t!("git.delete_remote_tag").to_string(),
-                    "confirm:ref:delete_remote_tag",
-                    free,
-                ),
-                armed_button(g, t!("git.delete").to_string(), "confirm:ref:delete", free),
-            ]),
-            _ => {}
-        }
-        parts.push(row(actions).spacing(2.0));
-    }
-    if let Some(dialog) = &g.ref_dialog {
-        let title = match dialog {
-            RefDialog::Create => match &g.reference {
-                Some(r) => t!(
-                    "git.new_branch_from",
-                    from = r.split_once(':').map_or(r.as_str(), |x| x.1)
-                )
-                .to_string(),
-                None => t!("git.new_branch_here").to_string(),
-            },
-            RefDialog::Rename => t!("git.rename").to_string(),
-            RefDialog::Tag => t!("git.new_tag_name").to_string(),
-        };
-        let mut fields = vec![
-            text(title).style(TextStyle::Bold),
-            input(
-                "ref_name",
-                g.ref_name.clone(),
-                t!("git.new_branch_name").to_string(),
-            )
-            .on_submit("ref_dialog:ok"),
-        ];
-        if *dialog == RefDialog::Tag {
-            fields.push(input(
-                "tag_message",
-                g.tag_message.clone(),
-                t!("git.new_tag_message").to_string(),
-            ));
-        }
-        fields.push(
-            row([
-                button(t!("git.ok").to_string(), "ref_dialog:ok")
-                    .button_style(ButtonStyle::Primary)
-                    .enabled(free),
-                button(t!("git.cancel").to_string(), "ref_dialog:cancel"),
-            ])
-            .spacing(6.0),
-        );
-        parts.push(column(fields).spacing(4.0));
-    }
-    column(parts).spacing(6.0)
+    );
+    column(fields).spacing(4.0)
 }
 
 /// The worktrees: open one, make one, remove one.
@@ -1265,14 +491,11 @@ fn identity_parts(g: &Git, free: bool, parts: &mut Vec<Node>) {
     ]);
 }
 
-fn tools_tab(g: &Git) -> Node {
+/// The tool picked, in the dialog of the tools (its title says which).
+pub(crate) fn tool_parts(g: &Git) -> Node {
     let free = g.busy.is_none();
     let has_repo = g.repo.is_some();
-    let mut parts = vec![select(
-        "tool",
-        Tool::ALL.iter().map(|t| t.label()),
-        Some(g.tool.label()),
-    )];
+    let mut parts = Vec::new();
     let needs_repo = !matches!(g.tool, Tool::Clone | Tool::Repos);
     if needs_repo && !has_repo {
         parts.push(text(t!("git.no_repo").to_string()).style(TextStyle::Muted));
@@ -1821,51 +1044,48 @@ mod tests {
         // A height of their own would push the commit buttons out of a low
         // panel: they take what is left.
         let mut g = Git::new();
-        g.status = Some(Default::default());
-        let json = serde_json::to_value(commit_tab(&g)).unwrap();
-        let parts = json["children"].as_array().unwrap();
-        let lists = parts.iter().find(|p| p["type"] == "scroll").unwrap();
-        assert!(lists.get("height").is_none(), "{lists}");
+        g.repo = Some("/repo".into());
+        g.status = Some(crate::git::Status {
+            unstaged: vec![crate::git::Change {
+                path: "src/a.rs".into(),
+                from: None,
+                kind: crate::git::Kind::Modified,
+            }],
+            ..Default::default()
+        });
+        let drawn = serde_json::to_string(&crate::view::panel(&g)).unwrap();
+        assert!(drawn.contains("\"files\"") && drawn.contains("commit_push"));
+        assert!(!drawn.contains(
+            "\"type\":\"scroll\",\"child\":{\"type\":\"tree\",\"id\":\"files\"},\"height\""
+        ));
     }
 
     #[test]
     fn outside_of_a_repository_the_tabs_are_off_and_the_panel_offers_init_and_clone() {
         let mut g = Git::new();
         g.searched = true;
-        let page = panel(&g);
-        for tab in [
-            "tab:commit",
-            "tab:stash",
-            "tab:log",
-            "tab:branches",
-            "tab:tools",
-        ] {
+        let page = crate::view::panel(&g);
+        for tab in ["tab:commit", "tab:stash", "tab:log", "tab:branches"] {
             assert_eq!(enabled_of(&page, tab), Some(false), "{tab}");
         }
-        // Even when the Tools tab was the one open: the same panel.
-        g.tab = Tab::Tools;
-        assert_eq!(enabled_of(&panel(&g), "tab:log"), Some(false));
         // Cloning does not need a repository: its form is right there, and
         // its button waits for an address.
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&crate::view::panel(&g)).unwrap();
         assert!(drawn.contains("clone_url") && drawn.contains("clone:run"));
-        assert_eq!(enabled_of(&panel(&g), "clone:run"), Some(false));
+        assert_eq!(
+            enabled_of(&crate::view::panel(&g), "clone:run"),
+            Some(false)
+        );
         g.clone_url = "https://example.com/a.git".into();
-        assert_eq!(enabled_of(&panel(&g), "clone:run"), Some(true));
+        assert_eq!(enabled_of(&crate::view::panel(&g), "clone:run"), Some(true));
     }
 
     #[test]
     fn in_a_repository_the_tabs_are_on() {
         let mut g = Git::new();
         g.repo = Some(std::path::PathBuf::from("/repo"));
-        let page = panel(&g);
-        for tab in [
-            "tab:commit",
-            "tab:stash",
-            "tab:log",
-            "tab:branches",
-            "tab:tools",
-        ] {
+        let page = crate::view::panel(&g);
+        for tab in ["tab:commit", "tab:stash", "tab:log", "tab:branches"] {
             assert_eq!(enabled_of(&page, tab), Some(true), "{tab}");
         }
     }
@@ -1879,17 +1099,16 @@ mod tests {
         };
         let mut g = Git::new();
         g.repo = Some("/shown".into());
-        g.tab = Tab::Tools;
         g.tool = Tool::Trees;
         g.worktrees = vec![tree("/main"), tree("/shown"), tree("/other")];
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&tool_parts(&g)).unwrap();
         assert!(drawn.contains("confirm:worktree:rm:/other"));
         assert!(!drawn.contains("confirm:worktree:rm:/main"));
         assert!(!drawn.contains("confirm:worktree:rm:/shown"));
         // Forcing is offered only after git refused.
         assert!(!drawn.contains("confirm:worktree:force:"));
         g.worktree_kept = Some("/other".into());
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&tool_parts(&g)).unwrap();
         assert!(drawn.contains("confirm:worktree:force:/other"));
         assert!(drawn.contains("submodule:add"));
     }
@@ -1899,18 +1118,17 @@ mod tests {
         use crate::git::tools::Bisect;
         let mut g = Git::new();
         g.repo = Some("/r".into());
-        g.tab = Tab::Tools;
         g.tool = Tool::Bisect;
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&tool_parts(&g)).unwrap();
         assert!(drawn.contains("bisect:start") && !drawn.contains("bisect:good\""));
         g.bisect = Some(Bisect {
             current: "abc123 a change".into(),
             ..Bisect::default()
         });
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&tool_parts(&g)).unwrap();
         assert!(drawn.contains("abc123 a change") && drawn.contains("bisect:skip"));
         g.bisect.as_mut().unwrap().found = Some("0123456789abcdef".into());
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&tool_parts(&g)).unwrap();
         assert!(drawn.contains("0123456789") && drawn.contains("bisect:stop"));
     }
 
@@ -1918,18 +1136,15 @@ mod tests {
     fn the_identity_shows_who_commits_and_the_signing() {
         let mut g = Git::new();
         g.repo = Some("/r".into());
-        g.tab = Tab::Tools;
         g.tool = Tool::Identity;
         g.identity.name = "Ada".into();
         g.identity.email = "ada@example.com".into();
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&tool_parts(&g)).unwrap();
         assert!(drawn.contains("Ada <ada@example.com>"));
         assert!(drawn.contains("identity:save") && drawn.contains("identity_sign_all"));
         // The signing of one commit is among its options.
-        g.tab = Tab::Commit;
-        g.show_options = true;
         g.status = Some(Default::default());
-        assert!(serde_json::to_string(&panel(&g))
+        assert!(serde_json::to_string(&crate::view::panel(&g))
             .unwrap()
             .contains("\"sign\""));
     }
@@ -1941,12 +1156,11 @@ mod tests {
         }
         let mut g = Git::new();
         g.searched = true;
-        let drawn = serde_json::to_string(&panel(&g)).unwrap();
+        let drawn = serde_json::to_string(&crate::view::panel(&g)).unwrap();
         assert!(drawn.contains("\"init\""));
         for tool in Tool::ALL {
-            g.tab = Tab::Tools;
             g.tool = tool;
-            let _ = panel(&g);
+            let _ = tool_parts(&g);
         }
     }
 }

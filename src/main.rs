@@ -15,6 +15,7 @@ mod fsutil;
 mod git;
 mod state;
 mod ui;
+mod view;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ use state::{Blame, DiffTab, Git, Settings, Tab};
 
 pub const PANEL: &str = "git";
 pub const SETTINGS: &str = "settings";
+/// The dialog of the tools (from "More").
+pub const TOOLS: &str = "tools";
 
 /// How often the panel looks at the working tree while it is open.
 const TICK: Duration = Duration::from_secs(4);
@@ -62,7 +65,10 @@ impl Ctx {
 
     pub fn render(&self) {
         let g = lock(&self.shared);
-        self.host.render(PANEL, ui::panel(&g));
+        self.host.render(PANEL, view::panel(&g));
+        if g.tools_open {
+            self.host.render(TOOLS, view::tools_dialog(&g));
+        }
         if let Some(status) = &g.status {
             self.host.status(StatusParams {
                 id: "branch".into(),
@@ -194,6 +200,7 @@ impl Ctx {
             }
         }
         self.render();
+        self.follow_panel_diff().await;
         self.decorate().await;
         self.send_base().await;
         self.resend_working_diffs().await;
@@ -302,7 +309,105 @@ impl Ctx {
                 g.commit_file = None;
             }
         });
+        // Its first file, in the panel's diff.
+        let files: Vec<(Source, Change)> = self.with(|g| {
+            if g.selected.last() == Some(&sha) {
+                g.commit_files
+                    .iter()
+                    .map(|c| (Source::Commit(sha.clone()), c.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        });
+        if !files.is_empty() {
+            self.with(|g| g.commit_file = files.first().map(|(_, c)| c.path.clone()));
+            self.show_in_panel(files, 0).await;
+            return;
+        }
         self.render();
+    }
+
+    /// Shows the diff of one of `files` in the panel itself, the others a
+    /// click of its arrows away.
+    pub async fn show_in_panel(&self, files: Vec<(Source, Change)>, index: usize) {
+        self.with(|g| {
+            let options = g.panel_diff.as_ref().map(|d| d.options).unwrap_or_default();
+            g.panel_diff = Some(state::PanelDiff {
+                index: index.min(files.len().saturating_sub(1)),
+                files,
+                options,
+                patch: String::new(),
+                label: String::new(),
+            });
+        });
+        self.send_panel_diff().await;
+    }
+
+    /// Reads the patch of the file the panel's diff is on.
+    pub async fn send_panel_diff(&self) {
+        let Some(repo) = self.repo() else {
+            return;
+        };
+        let Some((source, change, options)) = self.with(|g| {
+            let d = g.panel_diff.as_ref()?;
+            let (source, change) = d.current()?.clone();
+            Some((source, change, d.options))
+        }) else {
+            self.render();
+            return;
+        };
+        let patch = git::patch_with(
+            &repo,
+            &source,
+            &change.path,
+            change.from.as_deref(),
+            options,
+        )
+        .await
+        .unwrap_or_default();
+        self.with(|g| {
+            if let Some(d) = &mut g.panel_diff {
+                if d.current()
+                    .is_some_and(|(s, c)| *s == source && c.path == change.path)
+                {
+                    d.patch = patch;
+                    d.label = state::diff_label(&source);
+                }
+            }
+        });
+        self.render();
+    }
+
+    /// The diff of the list of changes follows the working tree: the same
+    /// file if it is still changed, else the one now at its place.
+    pub async fn follow_panel_diff(&self) {
+        let working = self.with(|g| {
+            let status = g.status.clone()?;
+            let d = g.panel_diff.as_mut()?;
+            let (source, change) = d.current()?.clone();
+            if !matches!(
+                source,
+                Source::Unstaged | Source::Staged | Source::Untracked
+            ) {
+                return Some(true);
+            }
+            let files = view::changes_of(&status);
+            if files.is_empty() {
+                g.panel_diff = None;
+                return Some(false);
+            }
+            d.index = files
+                .iter()
+                .position(|(_, c)| c.path == change.path)
+                .unwrap_or(d.index)
+                .min(files.len() - 1);
+            d.files = files;
+            Some(true)
+        });
+        if working == Some(true) {
+            self.send_panel_diff().await;
+        }
     }
 
     /// Shows diffs in a tab of the editor (the tab of that id, if open).
