@@ -204,23 +204,17 @@ fn the_plugin_shows_a_repository_and_commits_in_it() {
         p["panel"] == "git" && has(p, "a.txt") && has(p, "b.txt") && has(p, "main")
     });
 
-    // A file picked: its diff in a tab of the editor.
-    editor.event("unstaged", json!("a.txt"));
-    let tab = editor.wait(methods::OPEN_DIFF_TAB, |p| p["tab"] == "changes:unstaged");
-    let file = &tab["files"][tab["start"].as_u64().unwrap() as usize];
-    assert_eq!(file["path"], "a.txt");
-    assert_eq!(file["mode"], "unstaged");
-    assert!(has(&file["patch"], "-two") && has(&file["patch"], "+TWO"));
+    // A file picked in the tree: its diff in the panel itself.
+    editor.event("files", json!({"item": "f:a.txt", "kind": "click"}));
+    let shown = editor.wait(methods::RENDER, |p| {
+        p["panel"] == "git" && has(p, "panel-diff") && has(p, "+TWO")
+    });
+    let text = shown.to_string();
+    assert!(text.contains("\"mode\":\"unstaged\"") && text.contains("-two"));
 
-    // A block staged from the tab, then committed from the panel.
-    let patch = file["patch"].as_str().unwrap().to_string();
-    editor.notify(
-        methods::DIFF_ACTION,
-        json!({"tab": "changes:unstaged", "file": tab["start"], "action": {
-            "kind": "apply_to_index", "patch": patch, "reverse": false
-        }}),
-    );
-    editor.wait(methods::RENDER, |p| has(p, "Staged (1)"));
+    // The whole file staged by its box, then committed from the panel.
+    editor.event("files", json!({"item": "f:a.txt", "kind": "check"}));
+    editor.wait(methods::RENDER, |p| has(p, "\"check\":\"on\""));
     editor.event("message", json!("Second"));
     editor.event("commit", Value::Null);
     editor.wait(methods::RENDER, |p| has(p, "Committed."));

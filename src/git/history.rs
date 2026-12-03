@@ -28,8 +28,11 @@ pub async fn log(
 /// What the commit search looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SearchMode {
-    /// The words of the message.
+    /// The message, the author or the hash, among the commits listed (git
+    /// cannot ask for one or the other).
     #[default]
+    Any,
+    /// The words of the message.
     Message,
     Author,
     /// Text that a commit added or removed (`git log -S`).
@@ -41,7 +44,8 @@ pub enum SearchMode {
 }
 
 impl SearchMode {
-    pub const ALL: [SearchMode; 5] = [
+    pub const ALL: [SearchMode; 6] = [
+        SearchMode::Any,
         SearchMode::Message,
         SearchMode::Author,
         SearchMode::Content,
@@ -61,6 +65,8 @@ pub struct LogFilter {
     pub path: String,
     pub first_parent: bool,
     pub no_merges: bool,
+    /// By date rather than in topological order (each branch kept together).
+    pub date_order: bool,
     /// The history of some lines of a file: `(file, first, last)`, from 1.
     pub lines: Option<(String, usize, usize)>,
 }
@@ -101,6 +107,17 @@ impl LogFilter {
         }
         args
     }
+}
+
+/// Whether a commit has `text` in its message, its author or its hash (the
+/// search "Any", case aside).
+pub fn matches_any(commit: &super::graph::Commit, text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    text.is_empty()
+        || commit.subject.to_lowercase().contains(&text)
+        || commit.author.to_lowercase().contains(&text)
+        || commit.email.to_lowercase().contains(&text)
+        || commit.sha.starts_with(&text)
 }
 
 /// What stands in the place of a revision to list the reflog: where HEAD
@@ -193,6 +210,9 @@ pub async fn log_filtered(
         &max,
         "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%D%x1e",
     ];
+    if filter.date_order && !reflog {
+        args[1] = "--date-order";
+    }
     if path.is_some() {
         args.push("--follow");
     }
@@ -201,6 +221,8 @@ pub async fn log_filtered(
     if let Some((mode, text)) = search.filter(|(_, t)| !t.trim().is_empty()) {
         let text = text.trim();
         match mode {
+            // Read here once listed: see `matches_any`.
+            SearchMode::Any => {}
             SearchMode::Message => {
                 found = format!("--grep={text}");
                 args.extend([found.as_str(), "-i", "--fixed-strings"]);
@@ -287,6 +309,26 @@ pub fn parse_log(out: &str) -> Vec<Commit> {
 }
 
 /// The files a commit changed (against its first parent).
+/// The branch the others are compared with: the default one of the remote
+/// (`origin/HEAD`), else `main` or `master` when they are there.
+pub async fn base_branch(repo: &Path) -> Option<String> {
+    if let Ok(name) = run(repo, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).await {
+        let name = name.trim();
+        if !name.is_empty() && name != "origin/HEAD" {
+            return Some(name.to_string());
+        }
+    }
+    for name in ["origin/main", "origin/master", "main", "master"] {
+        if run(repo, &["rev-parse", "--verify", "-q", name])
+            .await
+            .is_ok()
+        {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
 pub async fn commit_files(repo: &Path, commit: &Commit) -> Result<Vec<Change>, String> {
     let out = match commit.parents.first() {
         Some(parent) => {
@@ -670,6 +712,7 @@ impl std::fmt::Display for PlanAction {
 impl std::fmt::Display for SearchMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&match self {
+            SearchMode::Any => t!("git.search_any"),
             SearchMode::Message => t!("git.search_message"),
             SearchMode::Author => t!("git.search_author"),
             SearchMode::Content => t!("git.search_content"),
@@ -681,7 +724,21 @@ impl std::fmt::Display for SearchMode {
 
 /// The files that differ between a ref and the working tree.
 pub async fn tree_diff_files(repo: &Path, reference: &str) -> Result<Vec<Change>, String> {
-    let out = run(repo, &["diff", "--name-status", "-z", "-M", reference]).await?;
+    tree_diff_files_in(repo, reference, None).await
+}
+
+/// The files that differ between `reference` and the working tree, in the
+/// folder `scope` only when one is given (its path in the repository).
+pub async fn tree_diff_files_in(
+    repo: &Path,
+    reference: &str,
+    scope: Option<&str>,
+) -> Result<Vec<Change>, String> {
+    let mut args = vec!["diff", "--name-status", "-z", "-M", reference];
+    if let Some(scope) = scope {
+        args.extend(["--", scope]);
+    }
+    let out = run(repo, &args).await?;
     Ok(parse_name_status(&out))
 }
 
@@ -1104,7 +1161,7 @@ impl PlanAction {
         PlanAction::Drop,
     ];
 
-    fn folds(self) -> bool {
+    pub fn folds(self) -> bool {
         matches!(self, PlanAction::Squash | PlanAction::Fixup)
     }
 }
@@ -1468,6 +1525,9 @@ mod tests {
         let repo = four_commits();
         repo.git(&["branch", "old", "HEAD~2"]);
         let files = block(tree_diff_files(repo.path(), "old")).unwrap();
+        // Only those of a folder when one is asked.
+        let none = block(tree_diff_files_in(repo.path(), "old", Some("nowhere"))).unwrap();
+        assert!(none.is_empty());
         let paths: Vec<_> = files.iter().map(|c| c.path.as_str()).collect();
         assert_eq!(paths, vec!["four.txt", "three.txt"]);
     }
@@ -2412,6 +2472,81 @@ mod tests {
             block(file_at(repo.path(), "HEAD~1", "f.txt")).unwrap(),
             "one\ntwo\n"
         );
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_is_not_the_one_in_front_is_rebased_and_left() {
+        let repo = Repo::new();
+        let commit = |name: &str| {
+            std::fs::write(repo.path().join(name), name).unwrap();
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-q", "-m", name]);
+        };
+        commit("base");
+        repo.git(&["branch", "-M", "main"]);
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        commit("one");
+        commit("two");
+        repo.git(&["checkout", "-q", "main"]);
+        let path = repo.path().to_path_buf();
+        let log = log_filtered(&path, "main..topic", 50, None, None, &LogFilter::default())
+            .await
+            .unwrap();
+        let base = log.last().and_then(|c| c.parents.first().cloned());
+        let plan: Vec<PlanItem> = log
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, c)| PlanItem {
+                sha: c.sha.clone(),
+                action: if i == 0 {
+                    PlanAction::Pick
+                } else {
+                    PlanAction::Squash
+                },
+                subject: c.subject.clone(),
+                message: c.subject.clone(),
+            })
+            .collect();
+        // As the panel does it: to the branch, the rebase, back.
+        checkout_ref(&path, "topic").await.unwrap();
+        interactive_rebase(&path, base.as_deref(), &plan)
+            .await
+            .unwrap();
+        checkout_ref(&path, "main").await.unwrap();
+        assert_eq!(repo.git(&["branch", "--show-current"]).trim(), "main");
+        let left = log_filtered(&path, "main..topic", 50, None, None, &LogFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(left.len(), 1, "the two commits are one");
+        assert!(std::fs::read_to_string(path.join("base")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_history_of_a_branch_is_what_its_base_does_not_have() {
+        let repo = Repo::new();
+        let commit = |name: &str| {
+            std::fs::write(repo.path().join(name), name).unwrap();
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-q", "-m", name]);
+        };
+        commit("base");
+        repo.git(&["branch", "-M", "main"]);
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        commit("one");
+        commit("two");
+        let path = repo.path().to_path_buf();
+        let base = base_branch(&path).await.unwrap();
+        assert_eq!(base, "main");
+        let range = format!("{base}..topic");
+        let subjects: Vec<String> =
+            log_filtered(&path, &range, 50, None, None, &LogFilter::default())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| c.subject)
+                .collect();
+        assert_eq!(subjects, ["two", "one"]);
     }
 
     #[tokio::test]

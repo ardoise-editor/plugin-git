@@ -4,7 +4,7 @@
     "en": "Git",
     "fr": "Git"
   },
-  "version": "1.5.0",
+  "version": "1.6.0",
   "api": 1,
   "description": {
     "en": "Commit, stash, log with its graph, branches and tags, push and pull, merge and rebase, patches, blame, the changed lines marked, diffs and conflicts in tabs",
@@ -188,8 +188,8 @@
       {
         "id": "git.file_compare",
         "title": {
-          "en": "Git: Compare the File with a Revision…",
-          "fr": "Git : comparer le fichier avec une révision…"
+          "en": "Git: Compare with a Branch…",
+          "fr": "Git : comparer avec une branche…"
         },
         "menus": [
           "editor",
@@ -204,6 +204,36 @@
         },
         "menus": [
           "file"
+        ]
+      },
+      {
+        "id": "git.folder_compare",
+        "title": {
+          "en": "Git: Compare with a Branch…",
+          "fr": "Git : comparer avec une branche…"
+        },
+        "menus": [
+          "folder"
+        ]
+      },
+      {
+        "id": "git.folder_diff",
+        "title": {
+          "en": "Git: Show the Changes of the Folder",
+          "fr": "Git : voir les modifications du dossier"
+        },
+        "menus": [
+          "folder"
+        ]
+      },
+      {
+        "id": "git.folder_history",
+        "title": {
+          "en": "Git: History of the Folder",
+          "fr": "Git : historique du dossier"
+        },
+        "menus": [
+          "folder"
         ]
       },
       {
@@ -228,7 +258,7 @@
           "en": "Git",
           "fr": "Git"
         },
-        "icon": "\ue725",
+        "icon": "",
         "location": "bottom"
       },
       {

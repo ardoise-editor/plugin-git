@@ -13,8 +13,10 @@ i18n!("locales", fallback = "en");
 mod actions;
 mod fsutil;
 mod git;
+mod plan_edit;
 mod state;
 mod ui;
+mod view;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -33,6 +35,8 @@ use state::{Blame, DiffTab, Git, Settings, Tab};
 
 pub const PANEL: &str = "git";
 pub const SETTINGS: &str = "settings";
+/// The dialog of the tools (from "More").
+pub const TOOLS: &str = "tools";
 
 /// How often the panel looks at the working tree while it is open.
 const TICK: Duration = Duration::from_secs(4);
@@ -62,7 +66,10 @@ impl Ctx {
 
     pub fn render(&self) {
         let g = lock(&self.shared);
-        self.host.render(PANEL, ui::panel(&g));
+        self.host.render(PANEL, view::panel(&g));
+        if g.tools_open {
+            self.host.render(TOOLS, view::tools_dialog(&g));
+        }
         if let Some(status) = &g.status {
             self.host.status(StatusParams {
                 id: "branch".into(),
@@ -146,10 +153,14 @@ impl Ctx {
         let stashes = history::stashes(&repo).await.unwrap_or_default();
         let search_ref = search.as_ref().map(|(m, s)| (*m, s.as_str()));
         let filter = self.with(|g| g.filter.clone());
-        let commits =
+        let mut commits =
             history::log_filtered(&repo, &rev, limit, path.as_deref(), search_ref, &filter)
                 .await
                 .unwrap_or_default();
+        // The search "Any" reads what is listed.
+        if let Some((history::SearchMode::Any, text)) = &search {
+            commits.retain(|c| history::matches_any(c, text));
+        }
         let in_head = history::head_commits(&repo, limit.max(1))
             .await
             .unwrap_or_default();
@@ -194,6 +205,7 @@ impl Ctx {
             }
         }
         self.render();
+        self.follow_panel_diff().await;
         self.decorate().await;
         self.send_base().await;
         self.resend_working_diffs().await;
@@ -302,7 +314,232 @@ impl Ctx {
                 g.commit_file = None;
             }
         });
+        // Its first file, in the panel's diff.
+        let files: Vec<(Source, Change)> = self.with(|g| {
+            if g.selected.last() == Some(&sha) {
+                g.commit_files
+                    .iter()
+                    .map(|c| (Source::Commit(sha.clone()), c.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        });
+        if !files.is_empty() {
+            self.with(|g| g.commit_file = files.first().map(|(_, c)| c.path.clone()));
+            self.show_in_panel(Tab::Log, files, 0).await;
+            return;
+        }
         self.render();
+    }
+
+    /// The history of the branch (or tag) picked in Branches, then its first
+    /// commit.
+    pub async fn load_branch_log(&self, reference: String) {
+        let Some(repo) = self.repo() else {
+            return;
+        };
+        let rev = reference
+            .split_once(':')
+            .map_or(reference.as_str(), |(_, n)| n)
+            .to_string();
+        // Only the commits of the branch: those the base branch does not
+        // have (the base itself shows its own history).
+        let chosen = self.with(|g| g.branch_compare.clone());
+        let base = match chosen {
+            Some(name) if name.is_empty() => None,
+            Some(name) => Some(name),
+            None => history::base_branch(&repo).await,
+        }
+        .filter(|b| *b != rev && b.strip_prefix("origin/") != Some(rev.as_str()));
+        let range = match &base {
+            Some(base) => format!("{base}..{rev}"),
+            None => rev.clone(),
+        };
+        let commits = history::log_filtered(&repo, &range, 200, None, None, &Default::default())
+            .await
+            .unwrap_or_default();
+        let first = commits.first().map(|c| c.sha.clone());
+        let fresh = self.with(|g| {
+            if g.reference.as_deref() != Some(reference.as_str()) {
+                return false;
+            }
+            g.branch_rows = git::graph::layout(&commits);
+            g.branch_log = commits;
+            g.branch_base = base.clone();
+            g.branch_pick = None;
+            g.branch_files.clear();
+            true
+        });
+        if !fresh {
+            return;
+        }
+        // A local branch: its history can be rebased from here (its commits
+        // oldest first, all picked; one with merges cannot).
+        self.with(|g| {
+            g.branch_plan = None;
+            g.branch_plan_orig.clear();
+            g.branch_plan_error = None;
+            g.branch_marked.clear();
+            g.branch_anchor = None;
+            if !reference.starts_with("b:") || g.branch_log.is_empty() {
+                return;
+            }
+            // Above the last merge, the history is a line: that part can be
+            // reordered; the merge and what is under it stay as they are.
+            let editable = g
+                .branch_log
+                .iter()
+                .position(|c| c.parents.len() > 1)
+                .unwrap_or(g.branch_log.len());
+            if editable == 0 {
+                g.branch_plan_error = Some(t!("git.err_merge_commits").to_string());
+                return;
+            }
+            let plan: Vec<history::PlanItem> = g.branch_log[..editable]
+                .iter()
+                .rev()
+                .map(|c| history::PlanItem {
+                    sha: c.sha.clone(),
+                    action: history::PlanAction::Pick,
+                    subject: c.subject.clone(),
+                    message: c.subject.clone(),
+                })
+                .collect();
+            g.branch_plan_base = g.branch_log[editable - 1].parents.first().cloned();
+            g.branch_plan_orig = plan.clone();
+            g.branch_plan = Some(plan);
+        });
+        self.render();
+        if let Some(sha) = first {
+            self.pick_branch_commit(sha).await;
+        }
+    }
+
+    /// A commit of the history of a branch: its files, the first in the diff.
+    pub async fn pick_branch_commit(&self, sha: String) {
+        let Some(repo) = self.repo() else {
+            return;
+        };
+        let Some(commit) = self.with(|g| {
+            g.branch_pick = Some(sha.clone());
+            g.branch_log.iter().find(|c| c.sha == sha).cloned()
+        }) else {
+            return;
+        };
+        let files = history::commit_files(&repo, &commit)
+            .await
+            .unwrap_or_default();
+        let shown: Vec<(Source, Change)> = files
+            .iter()
+            .map(|c| (Source::Commit(sha.clone()), c.clone()))
+            .collect();
+        let still = self.with(|g| {
+            let still = g.branch_pick.as_deref() == Some(sha.as_str());
+            if still {
+                g.branch_files = files;
+            }
+            still
+        });
+        if still && !shown.is_empty() {
+            self.show_in_panel(Tab::Branches, shown, 0).await;
+        } else {
+            self.render();
+        }
+    }
+
+    /// Shows, in the diff of the view `tab`, one of `files`; the others are
+    /// a click of its arrows away.
+    pub async fn show_in_panel(&self, tab: Tab, files: Vec<(Source, Change)>, index: usize) {
+        self.with(|g| {
+            let options = g
+                .panel_diffs
+                .get(&tab)
+                .map(|d| d.options)
+                .unwrap_or_default();
+            g.panel_diffs.insert(
+                tab,
+                state::PanelDiff {
+                    index: index.min(files.len().saturating_sub(1)),
+                    files,
+                    options,
+                    patch: String::new(),
+                    label: String::new(),
+                },
+            );
+        });
+        self.send_panel_diff(tab).await;
+    }
+
+    /// Reads the patch of the file the diff of the view `tab` is on.
+    pub async fn send_panel_diff(&self, tab: Tab) {
+        let Some(repo) = self.repo() else {
+            return;
+        };
+        let Some((source, change, options)) = self.with(|g| {
+            let d = g.panel_diffs.get(&tab)?;
+            let (source, change) = d.current()?.clone();
+            Some((source, change, d.options))
+        }) else {
+            self.render();
+            return;
+        };
+        let patch = git::patch_with(
+            &repo,
+            &source,
+            &change.path,
+            change.from.as_deref(),
+            options,
+        )
+        .await
+        .unwrap_or_default();
+        self.with(|g| {
+            if let Some(d) = g.panel_diffs.get_mut(&tab) {
+                if d.current()
+                    .is_some_and(|(s, c)| *s == source && c.path == change.path)
+                {
+                    d.patch = patch;
+                    d.label = state::diff_label(&source);
+                }
+            }
+        });
+        self.render();
+    }
+
+    /// The diff of the list of changes follows the working tree: the same
+    /// file if it is still changed, else the one now at its place.
+    pub async fn follow_panel_diff(&self) {
+        let working = self.with(|g| {
+            let status = g.status.clone()?;
+            let d = g.panel_diffs.get_mut(&Tab::Commit)?;
+            let (source, change) = d.current()?.clone();
+            if !matches!(
+                source,
+                Source::Unstaged | Source::Staged | Source::Untracked
+            ) {
+                return Some(true);
+            }
+            let files = view::changes_of(&status);
+            if files.is_empty() {
+                g.panel_diffs.remove(&Tab::Commit);
+                return Some(false);
+            }
+            // The file shown is no longer changed: the list goes on from
+            // where it was.
+            d.index = files
+                .iter()
+                .position(|(_, c)| c.path == change.path)
+                .unwrap_or(d.index)
+                .min(files.len() - 1);
+            d.files = files;
+            Some(true)
+        });
+        match working {
+            Some(true) => self.send_panel_diff(Tab::Commit).await,
+            // No change left: the diff went.
+            Some(false) => self.render(),
+            None => {}
+        }
     }
 
     /// Shows diffs in a tab of the editor (the tab of that id, if open).
@@ -609,6 +846,19 @@ impl Plugin for GitPlugin {
         }
         git.draft_settings = git.settings.clone();
         git.settings.publish();
+        // The commands shown first ask in the editor's dialog.
+        let asker = host.clone();
+        git::set_asker(move |line| {
+            asker
+                .request::<bool>(
+                    ardoise_plugin::protocol::methods::CONFIRM,
+                    ardoise_plugin::protocol::ConfirmParams {
+                        message: format!("{}\n\n{line}", t!("git.preview_question")),
+                        confirm: Some(t!("git.preview_run").to_string()),
+                    },
+                )
+                .unwrap_or(false)
+        });
         let ctx = Ctx {
             shared: Arc::new(Mutex::new(git)),
             host: host.clone(),
@@ -633,7 +883,11 @@ impl Plugin for GitPlugin {
                     ctx.quiet_status().await;
                 }
                 let minutes = ctx.with(|g| g.settings.auto_fetch_minutes);
-                if minutes > 0 && fetched.elapsed() >= Duration::from_secs(minutes as u64 * 60) {
+                // Commands shown first: nothing runs unasked, not even a fetch.
+                if minutes > 0
+                    && !git::preview()
+                    && fetched.elapsed() >= Duration::from_secs(minutes as u64 * 60)
+                {
                     fetched = Instant::now();
                     if let Some(repo) = ctx.repo() {
                         if git::fetch(&repo).await.is_ok() {
@@ -651,7 +905,8 @@ impl Plugin for GitPlugin {
             if !context.workspace.is_empty() {
                 g.workspace = context.workspace.clone();
             }
-            if context.file.is_some() {
+            // A folder of a menu is not the file in front.
+            if context.file.as_ref().is_some_and(|f| !f.is_dir()) {
                 g.current_file = context.file.clone();
             }
         });
@@ -980,6 +1235,63 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the plugin wrote to the editor, kept to be read back.
+    #[derive(Clone, Default)]
+    struct Sent(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sent {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_branch_picked_in_the_compare_dialog_draws_it_again() {
+        let sent = Sent::default();
+        let host = Host::to_writer(sent.clone());
+        let mut git = Git::new();
+        git.repo = Some("/repo".into());
+        git.tool = state::Tool::File;
+        git.tools_open = true;
+        git.file_target = Some("/repo/a.rs".into());
+        git.refs.branches = vec![history::Branch {
+            name: "main".into(),
+            sha: String::new(),
+            upstream: None,
+            current: false,
+            remote: false,
+            ahead: 0,
+            behind: 0,
+        }];
+        let ctx = Ctx {
+            shared: Arc::new(Mutex::new(git)),
+            host: host.clone(),
+            data_dir: Arc::default(),
+            open: Arc::default(),
+        };
+        let plugin = GitPlugin {
+            ctx: Some(ctx.clone()),
+            runtime: tokio::runtime::Runtime::new().unwrap(),
+        };
+        let event = UiEvent {
+            panel: TOOLS.into(),
+            action: "file_rev_pick".into(),
+            value: Some(serde_json::json!("main")),
+        };
+        actions::event(&plugin, &ctx, &host, &event);
+        // The dialog is drawn again with the branch picked: Compare can run.
+        let out = String::from_utf8(sent.0.lock().unwrap().clone()).unwrap();
+        let drawn = out
+            .split("Content-Length")
+            .find(|m| m.contains("\"panel\":\"tools\""));
+        let drawn = drawn.expect("the dialog is drawn again");
+        assert!(drawn.contains("\"selected\":\"main\""));
+    }
 
     fn line(sha: &str, author: &str) -> history::BlameLine {
         history::BlameLine {

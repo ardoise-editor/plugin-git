@@ -14,7 +14,7 @@ use crate::git::{Change, DiffOptions, MergeMode, PullMode, Source, Status};
 /// How many commits the log shows at first, and more each time.
 pub const PAGE: usize = 200;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Tab {
     #[default]
     Commit,
@@ -58,6 +58,54 @@ impl Tool {
         Tool::Clone,
         Tool::Repos,
     ];
+
+    /// Its name in the actions (`tools:remotes`).
+    pub fn id(self) -> &'static str {
+        match self {
+            Tool::File => "file",
+            Tool::Push => "push",
+            Tool::Remotes => "remotes",
+            Tool::Patch => "patch",
+            Tool::Merge => "merge",
+            Tool::Rebase => "rebase",
+            Tool::Clean => "clean",
+            Tool::Trees => "trees",
+            Tool::Bisect => "bisect",
+            Tool::Identity => "identity",
+            Tool::Clone => "clone",
+            Tool::Repos => "repos",
+        }
+    }
+
+    /// Its picto in the menu "More".
+    /// What the tool is for, under its title in its dialog.
+    pub fn subtitle(self) -> String {
+        match self {
+            Tool::File => t!("git.tool_file_sub").to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Tool::File => "file-diff",
+            Tool::Push => "upload",
+            Tool::Remotes => "cloud",
+            Tool::Patch => "file-diff",
+            Tool::Merge => "git-merge",
+            Tool::Rebase => "git-pull-request",
+            Tool::Clean => "trash-2",
+            Tool::Trees => "layers",
+            Tool::Bisect => "search",
+            Tool::Identity => "user",
+            Tool::Clone => "download",
+            Tool::Repos => "folder-git-2",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.id() == id)
+    }
 
     pub fn label(self) -> String {
         match self {
@@ -125,6 +173,10 @@ pub struct Settings {
     /// What is not committed is put aside during a pull.
     #[serde(default = "yes")]
     pub pull_autostash: bool,
+    /// Each git command that changes something is shown, and runs only once
+    /// the user said yes.
+    #[serde(default)]
+    pub preview_commands: bool,
 }
 
 fn yes() -> bool {
@@ -152,6 +204,7 @@ impl Default for Settings {
             sign_commits: false,
             fetch_prune: true,
             pull_autostash: true,
+            preview_commands: false,
         }
     }
 }
@@ -160,6 +213,7 @@ impl Settings {
     /// Tells the git commands what these settings change for them.
     pub fn publish(&self) {
         crate::git::set_behaviour(self.sign_commits, self.fetch_prune, self.pull_autostash);
+        crate::git::set_preview(self.preview_commands);
     }
 
     pub fn pull(&self) -> PullMode {
@@ -177,6 +231,23 @@ impl Settings {
             "squash" => MergeMode::Squash,
             _ => MergeMode::Default,
         }
+    }
+}
+
+/// The diff shown in the panel itself: the files of its list, the one
+/// shown, how it is read, its patch, and what it is of (a badge).
+#[derive(Debug, Clone, Default)]
+pub struct PanelDiff {
+    pub files: Vec<(Source, Change)>,
+    pub index: usize,
+    pub options: DiffOptions,
+    pub patch: String,
+    pub label: String,
+}
+
+impl PanelDiff {
+    pub fn current(&self) -> Option<&(Source, Change)> {
+        self.files.get(self.index)
     }
 }
 
@@ -219,6 +290,8 @@ pub struct Git {
     pub init_dir: Option<PathBuf>,
     pub workspace: Vec<PathBuf>,
     pub current_file: Option<PathBuf>,
+    /// The file or folder the tool of a file is on, when picked from a menu.
+    pub file_target: Option<PathBuf>,
     pub tab: Tab,
     pub status: Option<Status>,
     /// What is under way (the buttons wait).
@@ -338,6 +411,44 @@ pub struct Git {
     pub clone_dest: String,
     pub repos: Vec<RepoLine>,
 
+    // The panel's own diff, the folders folded in the list of changes, the
+    // dialog of the tools, the form of a new stash.
+    /// The diff each view shows in the panel (Changes, Log, Branches, Stash).
+    pub panel_diffs: std::collections::HashMap<Tab, PanelDiff>,
+    pub collapsed: std::collections::HashSet<String>,
+    /// The files listed flat, each with its folder, not under its folders.
+    pub files_flat: bool,
+    /// The branch picked to merge into the current one (its card).
+    pub merge_pick: Option<String>,
+    /// The files shown are those whose path has this (the filter open).
+    pub files_filter: Option<String>,
+    pub tools_open: bool,
+    pub stash_form: bool,
+    /// The history of the branch picked in Branches: its commits, their
+    /// graph, the one picked and its files.
+    pub branch_log: Vec<Commit>,
+    /// What the history of the branch leaves out (the commits of the base).
+    pub branch_base: Option<String>,
+    /// The base the user chose for the histories of the branches: a branch,
+    /// or the empty text for the whole history (none: the default one).
+    pub branch_compare: Option<String>,
+    /// The rebase being drawn on the history of the branch in front: the
+    /// plan as edited, as it was, where it starts from, why there is none.
+    pub branch_plan: Option<Vec<PlanItem>>,
+    pub branch_plan_orig: Vec<PlanItem>,
+    pub branch_plan_base: Option<String>,
+    pub branch_plan_error: Option<String>,
+    /// The commits picked together, and the one a Shift+click goes from.
+    pub branch_marked: Vec<String>,
+    pub branch_anchor: Option<String>,
+    /// The branch just rebased here: a force push is offered for it.
+    pub force_push_offer: Option<String>,
+    pub branch_rows: Vec<GraphRow>,
+    pub branch_pick: Option<String>,
+    pub branch_files: Vec<Change>,
+    /// The field of the branch a stash goes to is shown.
+    pub stash_branch_asked: bool,
+
     // The editor
     pub blame: Option<Blame>,
     pub blame_options: BlameOptions,
@@ -351,8 +462,23 @@ impl Git {
             log_rev: "HEAD".into(),
             reset_mode: "mixed".into(),
             worktree_new: true,
+            // The tags folded at first, as the design.
+            collapsed: ["g:tags".to_string()].into_iter().collect(),
             ..Git::default()
         }
+    }
+
+    /// The view shown, as its diff is filed (the tools are the changes').
+    pub fn view(&self) -> Tab {
+        match self.tab {
+            Tab::Tools => Tab::Commit,
+            tab => tab,
+        }
+    }
+
+    /// The diff of the view shown.
+    pub fn panel_diff(&self) -> Option<&PanelDiff> {
+        self.panel_diffs.get(&self.view())
     }
 
     /// The commit shown in the Log tab.
@@ -405,6 +531,19 @@ impl Git {
     }
 }
 
+/// What a diff of the panel is of, as its badge says.
+pub fn diff_label(source: &Source) -> String {
+    match source {
+        Source::Unstaged => t!("git.badge_unstaged").to_string(),
+        Source::Staged => t!("git.badge_staged").to_string(),
+        Source::Untracked => t!("git.badge_untracked").to_string(),
+        Source::Commit(sha) => t!("git.badge_commit", sha = &sha[..sha.len().min(7)]).to_string(),
+        Source::Stash(i) => t!("git.badge_stash", n = i).to_string(),
+        Source::Tree(rev) => rev.clone(),
+        Source::Range(a, b) => format!("{}..{}", &a[..a.len().min(7)], &b[..b.len().min(7)]),
+    }
+}
+
 /// `branch ↑2 ↓1`
 pub fn branch_label(branch: &str, ahead: u32, behind: u32) -> String {
     let mut label = branch.to_string();
@@ -420,6 +559,52 @@ pub fn branch_label(branch: &str, ahead: u32, behind: u32) -> String {
 /// `2026-09-03`
 pub fn format_date(epoch: i64) -> String {
     format(epoch, &t!("git.date_format"))
+}
+
+/// How long ago, as the design says it: `il y a 2 h`, `hier`, `2 déc.`
+/// (the year too when it is not this one).
+pub fn relative_date(epoch: i64) -> String {
+    relative_to(epoch, chrono::Local::now().timestamp())
+}
+
+fn relative_to(epoch: i64, now: i64) -> String {
+    use chrono::{Datelike, TimeZone};
+    let ago = now - epoch;
+    if (0..60).contains(&ago) {
+        return t!("git.ago_now").to_string();
+    }
+    if (0..3600).contains(&ago) {
+        return t!("git.ago_minutes", n = ago / 60).to_string();
+    }
+    let (Some(then), Some(today)) = (
+        chrono::Local.timestamp_opt(epoch, 0).single(),
+        chrono::Local.timestamp_opt(now, 0).single(),
+    ) else {
+        return String::new();
+    };
+    let days = today
+        .date_naive()
+        .signed_duration_since(then.date_naive())
+        .num_days();
+    match days {
+        0 if ago >= 0 => t!("git.ago_hours", n = ago / 3600).to_string(),
+        1 => t!("git.yesterday").to_string(),
+        _ => {
+            let key = format!("git.month_{}", then.month());
+            let month = t!(key.as_str()).to_string();
+            if then.year() == today.year() {
+                t!("git.day_month", day = then.day(), month = month.as_str()).to_string()
+            } else {
+                t!(
+                    "git.day_month_year",
+                    day = then.day(),
+                    month = month.as_str(),
+                    year = then.year()
+                )
+                .to_string()
+            }
+        }
+    }
 }
 
 /// `2026-09-03 14:05`
@@ -439,6 +624,33 @@ fn format(epoch: i64, pattern: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_says_how_long_ago_as_the_design() {
+        use chrono::TimeZone;
+        rust_i18n::set_locale("fr");
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 3, 15, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp();
+        assert_eq!(relative_to(now - 30, now), "à l'instant");
+        assert_eq!(relative_to(now - 5 * 60, now), "il y a 5 min");
+        assert_eq!(relative_to(now - 2 * 3600, now), "il y a 2 h");
+        assert_eq!(relative_to(now - 20 * 3600, now), "hier");
+        let earlier = chrono::Local
+            .with_ymd_and_hms(2026, 11, 26, 9, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(relative_to(earlier.timestamp(), now), "26 nov.");
+        let last_year = chrono::Local
+            .with_ymd_and_hms(2025, 2, 1, 9, 0, 0)
+            .single()
+            .unwrap();
+        assert_eq!(relative_to(last_year.timestamp(), now), "1 févr. 2025");
+        rust_i18n::set_locale("en");
+        assert_eq!(relative_to(now - 2 * 3600, now), "2 h ago");
+    }
 
     #[test]
     fn the_settings_say_how_to_pull_and_merge() {
