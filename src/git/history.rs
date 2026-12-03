@@ -287,6 +287,26 @@ pub fn parse_log(out: &str) -> Vec<Commit> {
 }
 
 /// The files a commit changed (against its first parent).
+/// The branch the others are compared with: the default one of the remote
+/// (`origin/HEAD`), else `main` or `master` when they are there.
+pub async fn base_branch(repo: &Path) -> Option<String> {
+    if let Ok(name) = run(repo, &["rev-parse", "--abbrev-ref", "origin/HEAD"]).await {
+        let name = name.trim();
+        if !name.is_empty() && name != "origin/HEAD" {
+            return Some(name.to_string());
+        }
+    }
+    for name in ["origin/main", "origin/master", "main", "master"] {
+        if run(repo, &["rev-parse", "--verify", "-q", name])
+            .await
+            .is_ok()
+        {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
 pub async fn commit_files(repo: &Path, commit: &Commit) -> Result<Vec<Change>, String> {
     let out = match commit.parents.first() {
         Some(parent) => {
@@ -2412,6 +2432,33 @@ mod tests {
             block(file_at(repo.path(), "HEAD~1", "f.txt")).unwrap(),
             "one\ntwo\n"
         );
+    }
+
+    #[tokio::test]
+    async fn the_history_of_a_branch_is_what_its_base_does_not_have() {
+        let repo = Repo::new();
+        let commit = |name: &str| {
+            std::fs::write(repo.path().join(name), name).unwrap();
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-q", "-m", name]);
+        };
+        commit("base");
+        repo.git(&["branch", "-M", "main"]);
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        commit("one");
+        commit("two");
+        let path = repo.path().to_path_buf();
+        let base = base_branch(&path).await.unwrap();
+        assert_eq!(base, "main");
+        let range = format!("{base}..topic");
+        let subjects: Vec<String> =
+            log_filtered(&path, &range, 50, None, None, &LogFilter::default())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| c.subject)
+                .collect();
+        assert_eq!(subjects, ["two", "one"]);
     }
 
     #[tokio::test]

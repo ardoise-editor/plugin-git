@@ -386,6 +386,8 @@ pub struct Git {
     /// The history of the branch picked in Branches: its commits, their
     /// graph, the one picked and its files.
     pub branch_log: Vec<Commit>,
+    /// What the history of the branch leaves out (the commits of the base).
+    pub branch_base: Option<String>,
     pub branch_rows: Vec<GraphRow>,
     pub branch_pick: Option<String>,
     pub branch_files: Vec<Change>,

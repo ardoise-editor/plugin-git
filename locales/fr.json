@@ -376,5 +376,7 @@
   "git.view_branches": "Branches",
   "git.view_changes": "Changements",
   "git.view_log": "Log",
-  "git.view_stash": "Stash"
+  "git.view_stash": "Stash",
+  "git.branch_new_commits": "%{n} commits absents de %{base}",
+  "git.branch_nothing_new": "Rien qui ne soit déjà dans %{base}"
 }

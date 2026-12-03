@@ -1029,6 +1029,18 @@ fn branch_card(g: &Git, current: &str) -> Node {
         .spacing(8.0)]));
     }
     // Its history: the commits, the files of the one picked, its diff.
+    if let Some(base) = &g.branch_base {
+        let said = if g.branch_log.is_empty() {
+            t!("git.branch_nothing_new", base = base.as_str())
+        } else {
+            t!(
+                "git.branch_new_commits",
+                n = g.branch_log.len(),
+                base = base.as_str()
+            )
+        };
+        parts.push(text(said.to_string()).style(TextStyle::Muted));
+    }
     if !g.branch_log.is_empty() {
         let mut history = commits(
             "branch_commits",

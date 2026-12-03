@@ -338,7 +338,16 @@ impl Ctx {
             .split_once(':')
             .map_or(reference.as_str(), |(_, n)| n)
             .to_string();
-        let commits = history::log_filtered(&repo, &rev, 200, None, None, &Default::default())
+        // Only the commits of the branch: those the base branch does not
+        // have (the base itself shows its own history).
+        let base = history::base_branch(&repo)
+            .await
+            .filter(|b| *b != rev && b.strip_prefix("origin/") != Some(rev.as_str()));
+        let range = match &base {
+            Some(base) => format!("{base}..{rev}"),
+            None => rev.clone(),
+        };
+        let commits = history::log_filtered(&repo, &range, 200, None, None, &Default::default())
             .await
             .unwrap_or_default();
         let first = commits.first().map(|c| c.sha.clone());
@@ -348,6 +357,7 @@ impl Ctx {
             }
             g.branch_rows = git::graph::layout(&commits);
             g.branch_log = commits;
+            g.branch_base = base.clone();
             g.branch_pick = None;
             g.branch_files.clear();
             true
