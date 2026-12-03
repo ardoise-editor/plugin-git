@@ -382,7 +382,7 @@
   "git.whole_history": "The whole history",
   "git.compare_to": "Compare with",
   "git.branch_all_commits": "%{n} commits",
-  "git.rebase_hint": "Ctrl+click, Shift+click to pick several; drag a commit to move it",
+  "git.rebase_hint": "Ctrl+click, Shift+click to pick several, right click to squash or drop; drag a commit to move it",
   "git.rebase_reset": "Undo the changes",
   "git.rebase_run": "Run the rebase",
   "git.rebase_not_here": "This history cannot be reordered here: %{why}",
@@ -394,5 +394,9 @@
   "git.pill_fixup": "fixup",
   "git.pill_drop": "dropped",
   "git.pill_reword": "reword",
-  "git.pill_edit": "edit"
+  "git.pill_edit": "edit",
+  "git.rebase_cancel": "Cancel",
+  "git.rebase_validate": "Apply the rebase",
+  "git.rebased_push": "%{name} rebased: force push it so the remote has it.",
+  "git.force_push_hint": "Rewritten here: the remote still has the old commits."
 }

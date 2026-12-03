@@ -718,7 +718,13 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             ctx.with(|g| g.armed = None);
             return;
         }
-        ctx.with(|g| g.armed = Some(action.to_string()));
+        ctx.with(|g| {
+            g.armed = Some(action.to_string());
+            // The force push offered after a rebase is done now.
+            if action == "confirm:ref:force_push" {
+                g.force_push_offer = None;
+            }
+        });
     } else {
         ctx.with(|g| g.armed = None);
     }
@@ -1363,6 +1369,22 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             }
         }
         "rebase:squash" | "rebase:fixup" | "rebase:drop" | "rebase:reset" => {
+            // From the menu of a row that is not among those picked: that
+            // row alone.
+            if let Some(row) = event
+                .value
+                .as_ref()
+                .and_then(|v| v.get("item"))
+                .and_then(|v| v.as_str())
+            {
+                let row = row.to_string();
+                ctx.with(|g| {
+                    if !g.branch_marked.contains(&row) {
+                        g.branch_marked = vec![row.clone()];
+                        g.branch_anchor = Some(row);
+                    }
+                });
+            }
             ctx.with(|g| {
                 let marked = g.branch_marked.clone();
                 let orig = g.branch_plan_orig.clone();
@@ -1383,25 +1405,46 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             ctx.render();
         }
         "confirm:rebase:run" => {
-            let Some((base, plan, reference)) = ctx.with(|g| {
+            let Some((base, plan, reference, current)) = ctx.with(|g| {
                 Some((
                     g.branch_plan_base.clone(),
                     g.branch_plan.clone()?,
                     g.reference.clone()?,
+                    g.status
+                        .as_ref()
+                        .map(|s| s.branch.clone())
+                        .unwrap_or_default(),
                 ))
             }) else {
                 return;
             };
+            let name = reference
+                .strip_prefix("b:")
+                .unwrap_or(&reference)
+                .to_string();
             let ctx2 = ctx.clone();
             p.spawn(async move {
+                let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let ok_flag = done.clone();
+                let target = name.clone();
                 ctx2.act(t!("git.rebase").to_string(), async {
                     let repo = ctx2.repo().ok_or_else(String::new)?;
-                    ok(
-                        history::interactive_rebase(&repo, base.as_deref(), &plan).await,
-                        t!("git.rebased"),
-                    )
+                    // Another branch: gone to for the rebase, then left.
+                    let elsewhere = !current.is_empty() && current != target;
+                    if elsewhere {
+                        history::checkout_ref(&repo, &target).await?;
+                    }
+                    history::interactive_rebase(&repo, base.as_deref(), &plan).await?;
+                    if elsewhere {
+                        history::checkout_ref(&repo, &current).await?;
+                    }
+                    ok_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(t!("git.rebased_push", name = target.as_str()).to_string())
                 })
                 .await;
+                if done.load(std::sync::atomic::Ordering::SeqCst) {
+                    ctx2.with(|g| g.force_push_offer = Some(name));
+                }
                 ctx2.load_branch_log(reference).await;
             });
         }

@@ -670,6 +670,23 @@ fn commit_menu() -> Vec<MenuItem> {
     ]
 }
 
+/// What a right click on the commits picked of a branch offers: what the
+/// rebase drawn does to them.
+fn rebase_menu(picked: usize) -> Vec<MenuItem> {
+    vec![
+        MenuItem::new(t!("git.rb_squash").to_string(), "rebase:squash")
+            .icon("git-merge")
+            .enabled(picked >= 2),
+        MenuItem::new(t!("git.rb_fixup").to_string(), "rebase:fixup")
+            .icon("git-commit-horizontal")
+            .enabled(picked >= 2),
+        MenuItem::separator(),
+        MenuItem::new(t!("git.rb_drop").to_string(), "rebase:drop")
+            .icon("trash-2")
+            .danger(),
+    ]
+}
+
 /// The actions of a stash (a right click).
 fn stash_menu() -> Vec<MenuItem> {
     let item = |label: &str, action: &str, icon: &str| {
@@ -1195,45 +1212,42 @@ fn branch_card(g: &Git, current: &str) -> Node {
                 .style(TextStyle::Muted),
         );
     }
-    if let Some(plan) = &g.branch_plan {
-        // The rebase drawn on the history: what can be done to the commits
-        // picked, and the run.
-        let n = g.branch_marked.len();
-        let changed = *plan != g.branch_plan_orig;
+    if g.force_push_offer.as_deref() == Some(name) {
+        // Rewritten here: the remote has the old commits until a force push.
         parts.push(
             row([
+                notice(t!("git.force_push_hint").to_string(), Tone::Accent),
                 labelled(
-                    t!("git.rb_squash").to_string(),
-                    "rebase:squash",
-                    "git-merge",
-                    free && n >= 2,
-                ),
-                labelled(
-                    t!("git.rb_fixup").to_string(),
-                    "rebase:fixup",
-                    "git-commit-horizontal",
-                    free && n >= 2,
-                ),
-                labelled(
-                    t!("git.rb_drop").to_string(),
-                    "rebase:drop",
-                    "trash-2",
-                    free && n >= 1,
-                )
-                .button_style(ButtonStyle::Danger),
-                Node::Fill,
-                button(t!("git.rebase_reset").to_string(), "rebase:reset").enabled(changed),
-                labelled(
-                    t!("git.rebase_run").to_string(),
-                    "confirm:rebase:run",
-                    "play",
-                    free && changed,
+                    t!("git.force_push").to_string(),
+                    "confirm:ref:force_push",
+                    "upload",
+                    free,
                 )
                 .button_style(ButtonStyle::Primary),
             ])
-            .spacing(6.0),
+            .spacing(8.0),
         );
-        parts.push(text(t!("git.rebase_hint").to_string()).style(TextStyle::Muted));
+    }
+    if let Some(plan) = &g.branch_plan {
+        // The rebase drawn on the history: undone or run.
+        let changed = *plan != g.branch_plan_orig;
+        let mut line = vec![
+            text(t!("git.rebase_hint").to_string()).style(TextStyle::Muted),
+            Node::Fill,
+        ];
+        if changed {
+            line.push(button(t!("git.rebase_cancel").to_string(), "rebase:reset"));
+            line.push(
+                labelled(
+                    t!("git.rebase_validate").to_string(),
+                    "confirm:rebase:run",
+                    "check",
+                    free,
+                )
+                .button_style(ButtonStyle::Primary),
+            );
+        }
+        parts.push(row(line).spacing(6.0));
     }
     if !g.branch_log.is_empty() {
         let rows = match &g.branch_plan {
@@ -1242,7 +1256,9 @@ fn branch_card(g: &Git, current: &str) -> Node {
         };
         let mut history = commits("branch_commits", rows);
         if g.branch_plan.is_some() {
-            history = history.reorderable(g.branch_marked.clone());
+            history = history
+                .reorderable(g.branch_marked.clone())
+                .row_menu(rebase_menu(g.branch_marked.len()));
         }
         if let Some(sha) = &g.branch_pick {
             history = history.selected(sha.clone());

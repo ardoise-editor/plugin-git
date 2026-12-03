@@ -382,7 +382,7 @@
   "git.whole_history": "Tout l'historique",
   "git.compare_to": "Comparer à",
   "git.branch_all_commits": "%{n} commits",
-  "git.rebase_hint": "Ctrl+clic, Maj+clic pour en choisir plusieurs ; glissez un commit pour le déplacer",
+  "git.rebase_hint": "Ctrl+clic, Maj+clic pour en choisir plusieurs, clic droit pour squash ou supprimer ; glissez un commit pour le déplacer",
   "git.rebase_reset": "Annuler les changements",
   "git.rebase_run": "Lancer le rebase",
   "git.rebase_not_here": "Cet historique ne peut pas être réorganisé ici : %{why}",
@@ -394,5 +394,9 @@
   "git.pill_fixup": "fixup",
   "git.pill_drop": "supprimé",
   "git.pill_reword": "reformulé",
-  "git.pill_edit": "arrêt"
+  "git.pill_edit": "arrêt",
+  "git.rebase_cancel": "Annuler",
+  "git.rebase_validate": "Valider le rebase",
+  "git.rebased_push": "%{name} réécrite : faites un push forcé pour que le dépôt distant l'ait.",
+  "git.force_push_hint": "Réécrite ici : le dépôt distant a encore les anciens commits."
 }

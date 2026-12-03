@@ -418,6 +418,8 @@ pub struct Git {
     /// The commits picked together, and the one a Shift+click goes from.
     pub branch_marked: Vec<String>,
     pub branch_anchor: Option<String>,
+    /// The branch just rebased here: a force push is offered for it.
+    pub force_push_offer: Option<String>,
     pub branch_rows: Vec<GraphRow>,
     pub branch_pick: Option<String>,
     pub branch_files: Vec<Change>,

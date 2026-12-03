@@ -2435,6 +2435,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_branch_that_is_not_the_one_in_front_is_rebased_and_left() {
+        let repo = Repo::new();
+        let commit = |name: &str| {
+            std::fs::write(repo.path().join(name), name).unwrap();
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-q", "-m", name]);
+        };
+        commit("base");
+        repo.git(&["branch", "-M", "main"]);
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        commit("one");
+        commit("two");
+        repo.git(&["checkout", "-q", "main"]);
+        let path = repo.path().to_path_buf();
+        let log = log_filtered(&path, "main..topic", 50, None, None, &LogFilter::default())
+            .await
+            .unwrap();
+        let base = log.last().and_then(|c| c.parents.first().cloned());
+        let plan: Vec<PlanItem> = log
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, c)| PlanItem {
+                sha: c.sha.clone(),
+                action: if i == 0 {
+                    PlanAction::Pick
+                } else {
+                    PlanAction::Squash
+                },
+                subject: c.subject.clone(),
+                message: c.subject.clone(),
+            })
+            .collect();
+        // As the panel does it: to the branch, the rebase, back.
+        checkout_ref(&path, "topic").await.unwrap();
+        interactive_rebase(&path, base.as_deref(), &plan)
+            .await
+            .unwrap();
+        checkout_ref(&path, "main").await.unwrap();
+        assert_eq!(repo.git(&["branch", "--show-current"]).trim(), "main");
+        let left = log_filtered(&path, "main..topic", 50, None, None, &LogFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(left.len(), 1, "the two commits are one");
+        assert!(std::fs::read_to_string(path.join("base")).is_ok());
+    }
+
+    #[tokio::test]
     async fn the_history_of_a_branch_is_what_its_base_does_not_have() {
         let repo = Repo::new();
         let commit = |name: &str| {
