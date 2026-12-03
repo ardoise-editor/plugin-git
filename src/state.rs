@@ -408,6 +408,8 @@ pub struct Git {
     pub collapsed: std::collections::HashSet<String>,
     /// The files listed flat, each with its folder, not under its folders.
     pub files_flat: bool,
+    /// The branch picked to merge into the current one (its card).
+    pub merge_pick: Option<String>,
     /// The files shown are those whose path has this (the filter open).
     pub files_filter: Option<String>,
     pub tools_open: bool,
@@ -450,6 +452,8 @@ impl Git {
             log_rev: "HEAD".into(),
             reset_mode: "mixed".into(),
             worktree_new: true,
+            // The tags folded at first, as the design.
+            collapsed: ["g:tags".to_string()].into_iter().collect(),
             ..Git::default()
         }
     }

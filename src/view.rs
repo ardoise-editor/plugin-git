@@ -571,11 +571,14 @@ fn changes_view(g: &Git) -> Node {
     ])
     .spacing(4.0)];
     if let Some(filter) = &g.files_filter {
-        left.push(input(
-            "files_filter",
-            filter.clone(),
-            t!("git.files_filter_placeholder").to_string(),
-        ));
+        left.push(
+            input(
+                "files_filter",
+                filter.clone(),
+                t!("git.files_filter_placeholder").to_string(),
+            )
+            .icon("search"),
+        );
     }
     if let Some(op) = operation_part(g, status) {
         left.push(op);
@@ -941,6 +944,7 @@ fn log_view(g: &Git) -> Node {
             g.search.clone(),
             t!("git.search_placeholder").to_string(),
         )
+        .icon("search")
         .on_submit("search_run"),
         select("log_rev", revs, Some(shown)),
         select(
@@ -1089,8 +1093,9 @@ fn branches_view(g: &Git) -> Node {
         .unwrap_or_default();
     let branch_item = |prefix: &str, b: &crate::git::history::Branch| -> TreeItem {
         let id = format!("{prefix}:{}", b.name);
+        // The current one: ticked and bold, as the design.
         let mut it = tree_item(id.clone(), b.name.clone())
-            .icon("\u{e725}")
+            .icon(if b.current { "check" } else { "git-branch" })
             .menu(ref_menu(prefix, b.current))
             .selected(g.reference.as_deref() == Some(id.as_str()));
         let mut counts = String::new();
@@ -1104,7 +1109,7 @@ fn branches_view(g: &Git) -> Node {
             it = it.status(counts.trim().to_string(), Tone::Accent);
         }
         if b.current {
-            it = it.detail("✓".to_string());
+            it.strong = true;
         }
         it
     };
@@ -1130,39 +1135,53 @@ fn branches_view(g: &Git) -> Node {
         .map(|t| {
             let id = format!("t:{t}");
             tree_item(id.clone(), t.clone())
-                .icon("\u{f02b}")
+                .icon("tag")
                 .menu(ref_menu("t", false))
                 .selected(g.reference.as_deref() == Some(id.as_str()))
         })
         .collect();
+    // A heading: bold, its count in a pill; the local ones offer a new branch.
     let group = |id: &str, label: String, children: Vec<TreeItem>| {
         let n = children.len();
-        tree_item(id, label)
-            .detail(n.to_string())
-            .expandable()
+        let mut it = tree_item(id, label)
+            .strong()
+            .status(n.to_string(), Tone::Quiet);
+        if id == "g:local" {
+            it = it.tools([
+                MenuItem::new(t!("git.new_branch_dots").to_string(), "ref:create")
+                    .icon("git-branch-plus")
+                    .enabled(free),
+            ]);
+        }
+        it.expandable()
             .expanded(!g.collapsed.contains(id))
             .children(children)
     };
+    // The remotes by name: "Distantes · origin" when there is one.
+    let mut remotes: Vec<&str> = g
+        .refs
+        .branches
+        .iter()
+        .filter(|b| b.remote)
+        .filter_map(|b| b.name.split_once('/').map(|(r, _)| r))
+        .collect();
+    remotes.dedup();
+    let remote_label = match remotes[..] {
+        [one] => format!("{} · {one}", t!("git.branches_remote")),
+        _ => t!("git.branches_remote").to_string(),
+    };
     let left = column([
-        row([
-            input(
-                "branch_filter",
-                g.branch_filter.clone(),
-                t!("git.branch_filter").to_string(),
-            ),
-            icon(
-                t!("git.new_branch_here").to_string(),
-                "ref:create",
-                "git-fork",
-                free,
-            ),
-        ])
-        .spacing(6.0),
+        input(
+            "branch_filter",
+            g.branch_filter.clone(),
+            t!("git.branch_filter_ph").to_string(),
+        )
+        .icon("search"),
         scroll(tree(
             "refs",
             [
                 group("g:local", t!("git.branches_local").to_string(), local),
-                group("g:remote", t!("git.branches_remote").to_string(), remote),
+                group("g:remote", remote_label, remote),
                 group("g:tags", t!("git.branches_tags").to_string(), tags),
             ],
         )),
@@ -1180,7 +1199,9 @@ fn branch_card(g: &Git, current: &str) -> Node {
     let (kind, name) = id.split_once(':').unwrap_or(("", id));
     let branch = g.refs.branches.iter().find(|b| b.name == name);
     let is_current = kind == "b" && name == current;
-    let mut title = vec![text(name.to_string()).style(TextStyle::Heading)];
+    let mut title = vec![text(name.to_string())
+        .style(TextStyle::Heading)
+        .icon(if kind == "t" { "tag" } else { "git-branch" })];
     if is_current {
         title.push(badge(t!("git.current_branch").to_string(), Tone::Good));
     }
@@ -1212,27 +1233,32 @@ fn branch_card(g: &Git, current: &str) -> Node {
                         "log-in",
                         free,
                     )
-                    .button_style(ButtonStyle::Accent),
+                    .button_style(ButtonStyle::Primary),
                 );
             }
+            // As the design: Pull the main action of the current branch,
+            // Push beside it in the accent.
             actions.push(
                 labelled(t!("git.pull").to_string(), "ref:pull", "download", free).button_style(
                     if is_current {
-                        ButtonStyle::Accent
+                        ButtonStyle::Primary
                     } else {
                         ButtonStyle::Outline
                     },
                 ),
             );
             if kind == "b" {
+                actions.push(
+                    labelled(t!("git.push").to_string(), "ref:push", "upload", free).button_style(
+                        if is_current {
+                            ButtonStyle::Accent
+                        } else {
+                            ButtonStyle::Outline
+                        },
+                    ),
+                );
                 actions.push(labelled(
-                    t!("git.push").to_string(),
-                    "ref:push",
-                    "upload",
-                    free,
-                ));
-                actions.push(labelled(
-                    t!("git.rename").to_string(),
+                    t!("git.rename_dots").to_string(),
                     "ref:rename",
                     "pencil",
                     free,
@@ -1246,23 +1272,20 @@ fn branch_card(g: &Git, current: &str) -> Node {
                 ));
             }
             actions.push(labelled(
-                t!("git.new_branch_here").to_string(),
+                t!("git.new_branch_dots").to_string(),
                 "ref:create",
-                "git-fork",
+                "git-branch-plus",
                 free,
             ));
-            actions.push(labelled(
-                t!("git.compare_local").to_string(),
-                "ref:compare",
-                "git-compare",
-                true,
-            ));
-            actions.push(labelled(
-                t!("git.tab_log").to_string(),
-                "ref:log",
-                "history",
-                true,
-            ));
+            actions.push(
+                labelled(
+                    t!("git.compare_with").to_string(),
+                    "ref:compare",
+                    "git-compare",
+                    true,
+                )
+                .tooltip(t!("git.compare_local").to_string()),
+            );
             actions.push(
                 labelled(
                     t!("git.branch_delete").to_string(),
@@ -1305,13 +1328,8 @@ fn branch_card(g: &Git, current: &str) -> Node {
         }
         _ => {}
     }
-    // The first ones on a line, the others under them: a row of eight is
-    // wider than the panel.
-    let rest = actions.split_off(actions.len().min(3));
+    // On one line, as the design.
     parts.push(row(actions).spacing(6.0));
-    if !rest.is_empty() {
-        parts.push(row(rest).spacing(6.0));
-    }
     if g.notice
         .as_ref()
         .is_some_and(|(n, _)| t!("git.branch_not_merged", name = name) == n.as_str())
@@ -1327,6 +1345,32 @@ fn branch_card(g: &Git, current: &str) -> Node {
     }
     if let Some(dialog) = &g.ref_dialog {
         parts.push(crate::ui::ref_dialog_part(g, dialog));
+    }
+    if is_current {
+        // Another branch merged into this one, as the design's card.
+        let others: Vec<String> = g
+            .refs
+            .branches
+            .iter()
+            .filter(|b| b.name != name)
+            .map(|b| b.name.clone())
+            .collect();
+        if !others.is_empty() {
+            let picked = g
+                .merge_pick
+                .clone()
+                .filter(|p| others.contains(p))
+                .unwrap_or_else(|| others[0].clone());
+            parts.push(card([row([
+                text(t!("git.merge_other_into", current = name).to_string()).icon("git-merge"),
+                Node::Fill,
+                select("merge_pick", others, Some(picked)),
+                button(t!("git.merge_button").to_string(), "merge:in")
+                    .button_style(ButtonStyle::Accent)
+                    .enabled(free),
+            ])
+            .spacing(8.0)]));
+        }
     }
     if kind == "b" && !is_current {
         // Bring this branch into the current one.
@@ -1489,7 +1533,8 @@ fn branch_card(g: &Git, current: &str) -> Node {
 fn stash_view(g: &Git) -> Node {
     let free = g.busy.is_none();
     let mut left = vec![row([
-        caption(t!("git.stashes_title", n = g.stashes.len()).to_string()),
+        caption(t!("git.stashes_heading").to_string()),
+        badge(g.stashes.len().to_string(), Tone::Quiet),
         Node::Fill,
         labelled(t!("git.new_stash").to_string(), "stash:new", "plus", free)
             .button_style(ButtonStyle::Accent)
@@ -1532,8 +1577,10 @@ fn stash_view(g: &Git) -> Node {
         let mut stashes = list(
             "stashes",
             g.stashes.iter().map(|s| {
+                // As the design: its message, then its branch and when.
                 item(s.index.to_string(), s.message.clone())
-                    .detail(format!("{} · {}", s.branch, state::format_date(s.time)))
+                    .icon("archive")
+                    .note(format!("{} · {}", s.branch, state::relative_date(s.time)))
                     .badge(s.index.to_string(), Tone::Quiet)
                     .menu(stash_menu())
             }),
@@ -1557,17 +1604,18 @@ fn stash_view(g: &Git) -> Node {
                     "rotate-ccw",
                     free,
                 )
-                .button_style(ButtonStyle::Accent),
+                .button_style(ButtonStyle::Primary),
                 labelled(
                     t!("git.stash_pop").to_string(),
                     "stash:pop",
                     "download",
                     free,
-                ),
+                )
+                .button_style(ButtonStyle::Accent),
                 labelled(
                     t!("git.stash_branch_short").to_string(),
                     "stash:branch_ask",
-                    "git-fork",
+                    "git-branch-plus",
                     free,
                 ),
                 labelled(

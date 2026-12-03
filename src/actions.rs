@@ -1199,6 +1199,30 @@ pub fn event(p: &GitPlugin, ctx: &Ctx, host: &Host, event: &UiEvent) {
             });
             refresh(p, ctx);
         }
+        "merge_pick" => ctx.with(|g| g.merge_pick = Some(text)),
+        "merge:in" => {
+            // The branch of the card's list, merged into the current one.
+            let (pick, mode) = ctx.with(|g| {
+                let first = g
+                    .refs
+                    .branches
+                    .iter()
+                    .find(|b| !b.current)
+                    .map(|b| b.name.clone());
+                (g.merge_pick.clone().or(first), g.settings.merge())
+            });
+            if let Some(name) = pick {
+                act(
+                    p,
+                    ctx,
+                    t!("git.merge_button").to_string(),
+                    move |repo| async move {
+                        let said = t!("git.merged_into_current", name = name.as_str()).to_string();
+                        ok(git::merge_branch(&repo, &name, mode).await, said)
+                    },
+                );
+            }
+        }
         "log_author" => {
             ctx.with(|g| {
                 g.filter.author = if text == t!("git.author_any") {
