@@ -117,25 +117,6 @@ pub(crate) fn no_repository(g: &Git) -> Node {
     .spacing(8.0)
 }
 
-/// The lanes of the graph of a commit, as text.
-pub(crate) fn graph_text(row: &crate::git::graph::GraphRow, width: usize, in_head: bool) -> String {
-    let mut cells = vec![' '; width.max(row.lane + 1)];
-    for (from, to) in row
-        .through
-        .iter()
-        .chain(&row.from_above)
-        .chain(&row.to_below)
-    {
-        for lane in [*from, *to] {
-            if lane < cells.len() && cells[lane] == ' ' {
-                cells[lane] = '│';
-            }
-        }
-    }
-    cells[row.lane] = if in_head { '●' } else { '○' };
-    cells.into_iter().collect()
-}
-
 /// The filters of the history: author, dates, path, first parent, merges.
 pub(crate) fn filters_part(g: &Git) -> Node {
     let mut parts = Vec::new();
@@ -1008,19 +989,6 @@ mod tests {
         // Six titles, each with its “?”.
         assert_eq!(page.matches("\"type\":\"help\"").count(), 6);
         assert!(page.contains("auto_fetch") && page.contains("pull_mode"));
-    }
-
-    #[test]
-    fn the_graph_shows_the_commit_on_its_lane_and_the_lanes_going_on() {
-        let row = crate::git::graph::GraphRow {
-            lane: 1,
-            color: 0,
-            through: vec![(0, 0)],
-            from_above: vec![],
-            to_below: vec![(1, 2)],
-        };
-        assert_eq!(graph_text(&row, 3, true), "│●│");
-        assert_eq!(graph_text(&row, 3, false), "│○│");
     }
 
     /// The `enabled` of the button with this action, in a drawn panel.

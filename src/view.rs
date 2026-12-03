@@ -500,7 +500,13 @@ fn diff_part(g: &Git) -> Node {
             Some("pdiff:stage"),
             Some("pdiff:rollback"),
         ),
-        Source::Staged => (DiffMode::Staged, Some("pdiff:stage"), None),
+        // A block staged can be put back too: the file goes back to what
+        // the last commit had there.
+        Source::Staged => (
+            DiffMode::Staged,
+            Some("pdiff:stage"),
+            Some("pdiff:rollback"),
+        ),
         Source::Commit(_) => (DiffMode::Commit, None, None),
         _ => (DiffMode::Plain, None, None),
     };
@@ -610,33 +616,60 @@ fn log_view(g: &Git) -> Node {
     if g.commits.is_empty() {
         list_part.push(text(t!("git.no_commits").to_string()).style(TextStyle::Muted));
     } else {
-        let width = crate::git::graph::width(&g.rows);
-        let items = g.commits.iter().enumerate().map(|(i, c)| {
-            let head = g.in_head.is_empty() || g.in_head.contains(&c.sha);
-            let lanes = g
-                .rows
-                .get(i)
-                .map(|r| crate::ui::graph_text(r, width, head))
-                .unwrap_or_default();
-            let refs = if c.refs.is_empty() {
-                String::new()
-            } else {
-                format!("[{}] ", c.refs.join(", "))
+        let local: std::collections::HashSet<&str> = g
+            .refs
+            .branches
+            .iter()
+            .filter(|b| !b.remote)
+            .map(|b| b.name.as_str())
+            .collect();
+        let tags: std::collections::HashSet<&str> =
+            g.refs.tags.iter().map(String::as_str).collect();
+        let rows = g.commits.iter().enumerate().map(|(i, c)| {
+            let cell = g.rows.get(i).cloned().unwrap_or_default();
+            let pairs = |v: &[(usize, usize)]| -> Vec<(u16, u16)> {
+                v.iter().map(|(l, c)| (*l as u16, *c as u16)).collect()
             };
-            item(c.sha.clone(), format!("{lanes} {refs}{}", c.subject))
-                .detail(format!(
-                    "{} · {} · {}",
-                    c.author,
-                    state::format_date(c.time),
-                    &c.sha[..c.sha.len().min(7)]
-                ))
-                .menu(commit_menu())
+            let refs = c
+                .refs
+                .iter()
+                .map(|r| {
+                    let name = r.trim_start_matches("HEAD -> ").trim_start_matches("tag: ");
+                    let tone = if tags.contains(name) || r.starts_with("tag: ") {
+                        Tone::Warn
+                    } else if local.contains(name) {
+                        Tone::Accent
+                    } else {
+                        Tone::Quiet
+                    };
+                    Badge {
+                        text: name.to_string(),
+                        tone,
+                    }
+                })
+                .collect();
+            CommitRow {
+                id: c.sha.clone(),
+                subject: c.subject.clone(),
+                author: c.author.clone(),
+                date: state::format_date(c.time),
+                hash: c.sha[..c.sha.len().min(7)].to_string(),
+                refs,
+                graph: GraphCell {
+                    lane: cell.lane as u16,
+                    color: cell.color as u16,
+                    through: pairs(&cell.through),
+                    from_above: pairs(&cell.from_above),
+                    to_below: pairs(&cell.to_below),
+                },
+                dim: !(g.in_head.is_empty() || g.in_head.contains(&c.sha)),
+            }
         });
-        let mut commits = list("commits", items);
+        let mut history = commits("commits", rows).row_menu(commit_menu());
         if let Some(sha) = g.selected.last() {
-            commits = commits.selected(sha.clone());
+            history = history.selected(sha.clone());
         }
-        let mut shown = vec![commits];
+        let mut shown = vec![history];
         if g.commits.len() >= g.limit {
             shown.push(
                 button(t!("git.load_more").to_string(), "load_more")
@@ -694,8 +727,8 @@ fn log_view(g: &Git) -> Node {
     };
     split(
         column(list_part).spacing(6.0),
-        split(middle, diff_part(g), 0.32),
-        0.42,
+        split(middle, diff_part(g), 0.3),
+        0.48,
     )
 }
 

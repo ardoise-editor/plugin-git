@@ -129,6 +129,7 @@ fn free_lane(lanes: &mut Vec<Option<(String, usize)>>) -> usize {
 }
 
 /// The widest row, in lanes.
+#[cfg(test)]
 pub fn width(rows: &[GraphRow]) -> usize {
     rows.iter()
         .map(|r| {
