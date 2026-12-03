@@ -481,7 +481,7 @@ fn changes_view(g: &Git) -> Node {
     left.push(separator());
     left.push(message_part(g));
     let left = column(left).spacing(6.0);
-    split(left, diff_part(g), LIST_SHARE + 0.02)
+    split(left, diff_part(g), LIST_SHARE + 0.02).resizable("changes")
 }
 
 // ─── The diff ───────────────────────────────────────────────────────────────
@@ -727,9 +727,10 @@ fn log_view(g: &Git) -> Node {
     };
     split(
         column(list_part).spacing(6.0),
-        split(middle, diff_part(g), 0.3),
+        split(middle, diff_part(g), 0.3).resizable("log-files"),
         0.48,
     )
+    .resizable("log")
 }
 
 fn name_of(path: &str) -> String {
@@ -831,7 +832,7 @@ fn branches_view(g: &Git) -> Node {
         )),
     ])
     .spacing(6.0);
-    split(left, branch_card(g, &current), LIST_SHARE)
+    split(left, branch_card(g, &current), LIST_SHARE).resizable("branches")
 }
 
 /// The card of the branch (or tag) picked, with what can be done to it.
@@ -1137,11 +1138,11 @@ fn stash_view(g: &Git) -> Node {
             if let Some((_, c)) = g.panel_diff.as_ref().and_then(|d| d.current()) {
                 files = files.selected(c.path.clone());
             }
-            top.push(split(scroll(files), diff_part(g), 0.3));
+            top.push(split(scroll(files), diff_part(g), 0.3).resizable("stash-files"));
             column(top).spacing(6.0)
         }
     };
-    split(column(left).spacing(6.0), right, LIST_SHARE)
+    split(column(left).spacing(6.0), right, LIST_SHARE).resizable("stash")
 }
 
 /// The tools, in their dialog (from "More").
