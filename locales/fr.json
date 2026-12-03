@@ -469,5 +469,9 @@
   "git.file_take": "Reprendre cette version…",
   "git.file_history_caption": "Historique",
   "git.blame_short": "Annoter (blame)",
-  "git.tool_file_sub": "Comparer à une branche, reprendre une version, historique"
+  "git.tool_file_sub": "Comparer à une branche, reprendre une version, historique",
+  "git.tool_folder": "Dossier",
+  "git.folder_compare_hint": "Le dossier tel qu'il est maintenant, face à son état dans la branche choisie : chaque fichier qui diffère.",
+  "git.folder_history": "Historique du dossier",
+  "git.tree_same": "Aucune différence avec %{name}."
 }

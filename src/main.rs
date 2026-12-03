@@ -905,7 +905,8 @@ impl Plugin for GitPlugin {
             if !context.workspace.is_empty() {
                 g.workspace = context.workspace.clone();
             }
-            if context.file.is_some() {
+            // A folder of a menu is not the file in front.
+            if context.file.as_ref().is_some_and(|f| !f.is_dir()) {
                 g.current_file = context.file.clone();
             }
         });

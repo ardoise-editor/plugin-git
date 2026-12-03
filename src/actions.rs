@@ -79,7 +79,7 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
             });
             p.blame();
         }
-        "git.file_history" => {
+        "git.file_history" | "git.folder_history" => {
             let Some(file) = context.file.clone() else {
                 return;
             };
@@ -92,7 +92,8 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                 };
                 ctx.with(|g| {
                     g.repo = Some(root.clone());
-                    g.log_path = relative(&root, &file);
+                    // The whole project: its history, with no path.
+                    g.log_path = relative(&root, &file).filter(|p| !p.is_empty());
                     g.log_rev = "HEAD".into();
                     g.tab = Tab::Log;
                     g.selected.clear();
@@ -130,7 +131,24 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                 ctx.show_diffs(format!("file:{path}"), tab).await;
             });
         }
-        "git.file_compare" | "git.file_get" => {
+        "git.folder_diff" => {
+            // What changed in a folder since the last commit, in a tab.
+            let Some(folder) = context.file.clone() else {
+                return;
+            };
+            let ctx = ctx.clone();
+            let host = host.clone();
+            p.spawn(async move {
+                let Some(root) = git::repo_root(&folder).await else {
+                    host.error(t!("git.file_no_repo"));
+                    return;
+                };
+                let scope = relative(&root, &folder).filter(|p| !p.is_empty());
+                ctx.with(|g| g.repo = Some(root.clone()));
+                compare_tree(&ctx, &root, "HEAD", scope).await;
+            });
+        }
+        "git.file_compare" | "git.file_get" | "git.folder_compare" => {
             // The tool of the file in its dialog, on the repository of the
             // file, its branches and tags offered.
             let file = context
@@ -147,8 +165,13 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                     host.error(t!("git.file_no_repo"));
                     return;
                 };
+                let title = if file.is_dir() {
+                    t!("git.tool_folder").to_string()
+                } else {
+                    Tool::File.label()
+                };
                 let other = ctx.with(|g| {
-                    g.current_file = Some(file);
+                    g.file_target = Some(file);
                     g.tool = Tool::File;
                     g.tools_open = true;
                     let other = g.repo.as_deref() != Some(root.as_path());
@@ -159,7 +182,7 @@ pub fn command(p: &GitPlugin, ctx: &Ctx, host: &Host, command: &str, context: &C
                 // dialog that is not open yet, and it would stay "loading".
                 let _ = host.open_dialog_with(
                     crate::TOOLS,
-                    Tool::File.label(),
+                    title,
                     Tool::File.icon(),
                     Tool::File.subtitle(),
                 );
@@ -2234,6 +2257,32 @@ fn ref_dialog_ok(p: &GitPlugin, ctx: &Ctx) {
 }
 
 /// A tool was shown: what it needs is read.
+/// The files of the working tree that differ from `reference` (in the folder
+/// `scope` only), in a tab of diffs; said when there are none.
+async fn compare_tree(ctx: &Ctx, root: &std::path::Path, reference: &str, scope: Option<String>) {
+    match history::tree_diff_files_in(root, reference, scope.as_deref()).await {
+        Ok(files) if files.is_empty() => {
+            ctx.host
+                .notify(t!("git.tree_same", name = reference).to_string());
+        }
+        Ok(files) => {
+            let files = files
+                .into_iter()
+                .map(|c| (Source::Tree(reference.to_string()), c))
+                .collect();
+            let tab = DiffTab {
+                title: t!("git.diff_with_tree", name = reference).to_string(),
+                files,
+                options: Default::default(),
+                start: 0,
+            };
+            let at = scope.unwrap_or_default();
+            ctx.show_diffs(format!("tree:{reference}:{at}"), tab).await;
+        }
+        Err(e) => ctx.host.error(e),
+    }
+}
+
 fn tool_opened(p: &GitPlugin, ctx: &Ctx) {
     let tool = ctx.with(|g| g.tool);
     let ctx = ctx.clone();
@@ -2487,11 +2536,21 @@ fn tool_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, text: String,
                 ctx.render();
                 return;
             }
-            let (file, rev) = ctx.with(|g| (g.current_file.clone(), g.file_rev.trim().to_string()));
+            let (file, rev) = ctx.with(|g| {
+                (
+                    g.file_target.clone().or_else(|| g.current_file.clone()),
+                    g.file_rev.trim().to_string(),
+                )
+            });
             let Some(file) = file else {
                 return;
             };
             let get = action == "confirm:rev:get";
+            if !get {
+                // The diff opens behind: the dialog goes at once.
+                ctx.with(|g| g.tools_open = false);
+                host.close_tab(crate::TOOLS);
+            }
             let ctx2 = ctx.clone();
             p.spawn(async move {
                 let Some(root) = git::repo_root(&file).await else {
@@ -2503,19 +2562,38 @@ fn tool_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, text: String,
                 };
                 let rev = match git::verify_rev(&root, &rev).await {
                     Ok(_) => rev,
-                    Err(e) => {
+                    Err(e) if get => {
                         ctx2.with(|g| g.say(Err(e)));
                         ctx2.render();
                         return;
                     }
+                    // The dialog is closed: the error is told on its own.
+                    Err(e) => {
+                        ctx2.host.error(e);
+                        return;
+                    }
                 };
+                let folder = file.is_dir();
                 if get {
+                    // A folder taken whole; the project's root is ".".
+                    let what = if inner.is_empty() {
+                        "."
+                    } else {
+                        inner.as_str()
+                    };
                     let result = ok(
-                        tools::get_from_revision(&root, &rev, &inner).await,
+                        tools::get_from_revision(&root, &rev, what).await,
                         t!("git.file_got"),
                     );
                     ctx2.with(|g| g.say(result));
                     ctx2.refresh().await;
+                    return;
+                }
+                if folder {
+                    // Every file of the folder that differs, in one tab.
+                    ctx2.with(|g| g.repo = Some(root.clone()));
+                    let scope = Some(inner.clone()).filter(|p| !p.is_empty());
+                    compare_tree(&ctx2, &root, &rev, scope).await;
                     return;
                 }
                 let change = Change {
@@ -2534,7 +2612,7 @@ fn tool_event(p: &GitPlugin, ctx: &Ctx, host: &Host, action: &str, text: String,
             });
         }
         "rev:history" => {
-            let file = ctx.with(|g| g.current_file.clone());
+            let file = ctx.with(|g| g.file_target.clone().or_else(|| g.current_file.clone()));
             command(
                 p,
                 ctx,

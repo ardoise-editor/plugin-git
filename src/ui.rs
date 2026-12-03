@@ -508,6 +508,8 @@ fn file_tool(g: &Git, file: &std::path::Path, branches: Vec<String>, free: bool)
         .filter(|d| !d.is_empty())
         .map(|d| format!("{d}/"))
         .unwrap_or_default();
+    // A folder, or the whole project: compared and taken whole.
+    let folder = file.is_dir();
     // A branch or a tag to pick, or any commit to type.
     let mut revs = branches;
     revs.extend(g.refs.tags.iter().cloned());
@@ -528,7 +530,9 @@ fn file_tool(g: &Git, file: &std::path::Path, branches: Vec<String>, free: bool)
         |label: String, action: &str, picto: &str| button(label, action).icon(picto).with_label();
     vec![
         row([
-            text(name).style(TextStyle::Bold).icon("file-code"),
+            text(name)
+                .style(TextStyle::Bold)
+                .icon(if folder { "folder" } else { "file-code" }),
             text(dir).style(TextStyle::Muted),
         ])
         .spacing(6.0),
@@ -552,7 +556,12 @@ fn file_tool(g: &Git, file: &std::path::Path, branches: Vec<String>, free: bool)
             .on_submit("rev:compare"),
         ])
         .spacing(8.0),
-        text(t!("git.file_compare_hint").to_string()).style(TextStyle::Muted),
+        text(if folder {
+            t!("git.folder_compare_hint").to_string()
+        } else {
+            t!("git.file_compare_hint").to_string()
+        })
+        .style(TextStyle::Muted),
         row([
             button(t!("git.file_compare_button").to_string(), "rev:compare")
                 .icon("git-compare")
@@ -564,15 +573,23 @@ fn file_tool(g: &Git, file: &std::path::Path, branches: Vec<String>, free: bool)
         .spacing(8.0),
         separator(),
         text(t!("git.file_history_caption").to_string()).style(TextStyle::Caption),
-        row([
-            history(t!("git.file_history").to_string(), "rev:history", "history"),
-            history(
-                t!("git.file_history_selection").to_string(),
-                "rev:lines",
-                "text-cursor-input",
-            ),
-            history(t!("git.blame_short").to_string(), "rev:blame", "user"),
-        ])
+        if folder {
+            row([history(
+                t!("git.folder_history").to_string(),
+                "rev:history",
+                "history",
+            )])
+        } else {
+            row([
+                history(t!("git.file_history").to_string(), "rev:history", "history"),
+                history(
+                    t!("git.file_history_selection").to_string(),
+                    "rev:lines",
+                    "text-cursor-input",
+                ),
+                history(t!("git.blame_short").to_string(), "rev:blame", "user"),
+            ])
+        }
         .spacing(8.0),
     ]
 }
@@ -589,7 +606,7 @@ pub(crate) fn tool_parts(g: &Git) -> Node {
     }
     let branches: Vec<String> = g.refs.branches.iter().map(|b| b.name.clone()).collect();
     match g.tool {
-        Tool::File => match &g.current_file {
+        Tool::File => match g.file_target.as_ref().or(g.current_file.as_ref()) {
             None => parts.push(text(t!("git.tool_file_none").to_string()).style(TextStyle::Muted)),
             Some(file) => parts.extend(file_tool(g, file, branches, free)),
         },
@@ -1101,6 +1118,21 @@ mod tests {
         assert!(drawn.contains("file_rev_pick"));
         assert!(drawn.contains("\"origin/dev\"") && drawn.contains("\"v1.0\""));
         assert!(drawn.contains("rev:compare"));
+    }
+
+    #[test]
+    fn the_tool_on_a_folder_compares_it_whole_and_offers_its_history() {
+        let folder = std::env::temp_dir();
+        let mut g = Git::new();
+        g.repo = Some("/repo".into());
+        g.tool = crate::state::Tool::File;
+        g.current_file = Some("/repo/src/a.rs".into());
+        g.file_target = Some(folder);
+        g.file_rev = "main".into();
+        let drawn = serde_json::to_value(tool_parts(&g)).unwrap().to_string();
+        assert!(drawn.contains("\"folder\"") && drawn.contains("rev:compare"));
+        assert!(drawn.contains("rev:history"));
+        assert!(!drawn.contains("rev:blame") && !drawn.contains("rev:lines"));
     }
 
     #[test]

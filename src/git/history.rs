@@ -724,7 +724,21 @@ impl std::fmt::Display for SearchMode {
 
 /// The files that differ between a ref and the working tree.
 pub async fn tree_diff_files(repo: &Path, reference: &str) -> Result<Vec<Change>, String> {
-    let out = run(repo, &["diff", "--name-status", "-z", "-M", reference]).await?;
+    tree_diff_files_in(repo, reference, None).await
+}
+
+/// The files that differ between `reference` and the working tree, in the
+/// folder `scope` only when one is given (its path in the repository).
+pub async fn tree_diff_files_in(
+    repo: &Path,
+    reference: &str,
+    scope: Option<&str>,
+) -> Result<Vec<Change>, String> {
+    let mut args = vec!["diff", "--name-status", "-z", "-M", reference];
+    if let Some(scope) = scope {
+        args.extend(["--", scope]);
+    }
+    let out = run(repo, &args).await?;
     Ok(parse_name_status(&out))
 }
 
@@ -1511,6 +1525,9 @@ mod tests {
         let repo = four_commits();
         repo.git(&["branch", "old", "HEAD~2"]);
         let files = block(tree_diff_files(repo.path(), "old")).unwrap();
+        // Only those of a folder when one is asked.
+        let none = block(tree_diff_files_in(repo.path(), "old", Some("nowhere"))).unwrap();
+        assert!(none.is_empty());
         let paths: Vec<_> = files.iter().map(|c| c.path.as_str()).collect();
         assert_eq!(paths, vec!["four.txt", "three.txt"]);
     }

@@ -469,5 +469,9 @@
   "git.file_take": "Take this version…",
   "git.file_history_caption": "History",
   "git.blame_short": "Annotate (blame)",
-  "git.tool_file_sub": "Compare with a branch, take a version, history"
+  "git.tool_file_sub": "Compare with a branch, take a version, history",
+  "git.tool_folder": "Folder",
+  "git.folder_compare_hint": "The folder as it is now, against its state in the branch picked: each file that differs.",
+  "git.folder_history": "History of the folder",
+  "git.tree_same": "No difference with %{name}."
 }

@@ -290,6 +290,8 @@ pub struct Git {
     pub init_dir: Option<PathBuf>,
     pub workspace: Vec<PathBuf>,
     pub current_file: Option<PathBuf>,
+    /// The file or folder the tool of a file is on, when picked from a menu.
+    pub file_target: Option<PathBuf>,
     pub tab: Tab,
     pub status: Option<Status>,
     /// What is under way (the buttons wait).
